@@ -84,6 +84,31 @@ def test_a_restarted_bridge_is_accepted_after_the_timeout(receiver, joys, send):
     assert receiver.sequence == 1 and len(joys) == 2
 
 
+def test_another_program_cannot_take_over_a_live_link(receiver, joys, send):
+    send(gamepad.pack(1, *NEUTRAL))
+    bridge = receiver.sender
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stranger:
+        def intrude():
+            stranger.sendto(gamepad.pack(2, STICK, START), receiver.socket.getsockname())
+            assert select.select([receiver.socket], [], [], 2.0)[0], 'the packet never arrived'
+            receiver.poll()
+
+        intrude()
+        assert receiver.sender == bridge and receiver.sequence == 1
+        assert receiver.rejected == 1 and len(joys) == 1
+        # A restarted bridge has a new port, and is accepted once the old link times out.
+        receiver.last_packet -= receiver.timeout + 0.01
+        intrude()
+        assert receiver.sender != bridge and len(joys) == 2
+
+
+@pytest.mark.parametrize('timeout', [0.0, -1.0, float('nan'), float('inf')])
+def test_the_link_timeout_must_be_a_positive_number(receiver, timeout):
+    with pytest.raises(ValueError):
+        JoyUdpReceiver(context=receiver.context, parameter_overrides=[
+            Parameter('port', value=0), Parameter('timeout_s', value=timeout)])
+
+
 def test_oversize_packets_are_rejected(receiver, joys, send):
     packet = gamepad.pack(1, STICK, START)
     send(packet + b'\x00')

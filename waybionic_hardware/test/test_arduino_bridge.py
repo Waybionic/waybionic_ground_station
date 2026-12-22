@@ -39,6 +39,9 @@ class TestArduinoBridge(unittest.TestCase):
         bridge.faulted = False
         bridge.motion_active = True
         bridge.motion_duration = 0.0
+        bridge.move_acknowledged = True
+        bridge.holds_pending = 0
+        bridge.hold_sent_monotonic = 0.0
         bridge.segment_duration = 0.3
         bridge.current = [90.0, 35.0, 151.5, 27.5]
         bridge.sequence_active = True
@@ -49,7 +52,8 @@ class TestArduinoBridge(unittest.TestCase):
         bridge.probe_sent_monotonic = None
         bridge.last_error = ''
         bridge.last_status = 'moving'
-        bridge.get_logger = lambda: SimpleNamespace(debug=lambda message: None)
+        bridge.get_logger = lambda: SimpleNamespace(
+            debug=lambda message: None, warning=lambda message: None)
         return bridge
 
     def test_error_latches_fault_and_stops_motion(self):
@@ -114,6 +118,87 @@ class TestArduinoBridge(unittest.TestCase):
         self.assertFalse(bridge.sequence_active)
         self.assertEqual(len(bridge.serial_port.writes), 1)
         self.assertEqual(bridge.serial_port.writes[0], b'HOLD\n')
+
+    def test_a_move_after_stop_waits_for_the_hold_to_be_confirmed(self):
+        from std_msgs.msg import String
+
+        bridge = self.make_bridge()
+        for command in ('STOP', 'HOME', 'RUN'):
+            bridge.handle_command(String(data=command))
+
+        # A HOME sent now would move the arm while the late OK,HOLD reports it stopped.
+        self.assertEqual(bridge.serial_port.writes, [b'HOLD\n'])
+        self.assertEqual(bridge.last_status, 'hold-requested')
+
+        bridge.process_serial_line('OK,HOLD')
+        self.assertEqual(bridge.last_status, 'held')
+        bridge.handle_command(String(data='HOME'))
+        self.assertTrue(bridge.motion_active)
+        self.assertTrue(bridge.serial_port.writes[-1].startswith(b'MOVE,'))
+
+    def test_an_unconfirmed_stop_becomes_a_fault(self):
+        from std_msgs.msg import String
+        from waybionic_hardware.arduino_bridge import HANDSHAKE_TIMEOUT_SECONDS
+
+        bridge = self.make_bridge()
+        bridge.get_clock = lambda: SimpleNamespace(
+            now=lambda: SimpleNamespace(to_msg=lambda: None))
+        bridge.joint_publisher = SimpleNamespace(publish=lambda message: None)
+        bridge.last_response_monotonic = __import__('time').monotonic()
+        bridge.handle_command(String(data='STOP'))
+        # The answer to an earlier ID does not confirm the stop.
+        bridge.process_serial_line('READY,IK4,1')
+        self.assertEqual(bridge.last_status, 'hold-requested')
+
+        bridge.hold_sent_monotonic -= HANDSHAKE_TIMEOUT_SECONDS + 0.1
+        bridge.publish_estimated_state()
+
+        self.assertTrue(bridge.faulted)
+        self.assertEqual(bridge.last_status, 'hold-timeout')
+
+    def test_stop_is_sent_again_after_a_fault(self):
+        from std_msgs.msg import String
+
+        bridge = self.make_bridge()
+        bridge._latch_fault('serial-read-failed', 'read failed')
+        bridge.handle_command(String(data='STOP'))
+
+        self.assertEqual(bridge.serial_port.writes, [b'HOLD\n', b'HOLD\n'])
+        self.assertTrue(bridge.faulted)
+        self.assertEqual(bridge.last_status, 'serial-read-failed')
+
+    def test_an_arrival_from_the_previous_move_does_not_finish_home(self):
+        from std_msgs.msg import String
+
+        bridge = self.make_bridge()
+        bridge.home_completed = False
+        bridge.current = [60.0, 95.0, 125.0, 60.0]
+        bridge.handle_command(String(data='HOME'))
+        bridge.process_serial_line('OK,ARRIVED')
+        self.assertTrue(bridge.motion_active)
+        self.assertFalse(bridge.home_completed)
+
+        bridge.process_serial_line('OK,MOVE')
+        bridge.process_serial_line('OK,ARRIVED')
+        self.assertFalse(bridge.motion_active)
+        self.assertTrue(bridge.home_completed)
+
+    def test_a_move_that_crosses_a_hold_switch_press_is_held(self):
+        bridge = self.make_bridge()
+        bridge.send_move([60.0, 95.0, 125.0, 60.0], 'RUN')
+        bridge.process_serial_line('OK,SWITCH HOLD')
+        bridge.process_serial_line('OK,MOVE')
+
+        self.assertEqual(bridge.serial_port.writes[-1], b'HOLD\n')
+        self.assertEqual(bridge.last_status, 'hold-requested')
+
+    def test_an_arduino_restart_during_a_move_is_a_fault(self):
+        bridge = self.make_bridge()
+        bridge.process_serial_line('READY,IK4,1')
+
+        self.assertTrue(bridge.faulted)
+        self.assertEqual(bridge.last_status, 'arduino-reset')
+        self.assertFalse(bridge.motion_active)
 
     def test_dry_run_stop_completes_hold(self):
         from std_msgs.msg import String

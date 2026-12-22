@@ -128,7 +128,10 @@ zoom, or add `follow_camera:=false` to the launch command for a fixed view.
   doesn't fully return doesn't move the tool.
 - When the bridge reports that the controller disconnected, every control is
   released, so the arm slows to a stop. After 0.5 s without controller input, teleop
-  disables and holds the arm. Reconnect and press Start to continue.
+  disables and holds the arm. Reconnect and press Start to continue. A Start that is
+  already held when the controller comes back doesn't count: release it first.
+- The receiver follows one controller bridge at a time, and ignores packets from any
+  other until the first has been quiet for 0.5 s.
 
 **Limits.** When a move stops at a limit, the controller rumbles briefly, at most
 once a second, and the RViz label turns red and names the cause, for example

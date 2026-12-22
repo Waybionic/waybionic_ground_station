@@ -34,6 +34,8 @@ SEQUENCE = [
 RESPONSE_TIMEOUT_SECONDS = 8.0
 HANDSHAKE_TIMEOUT_SECONDS = 3.0
 IDLE_RESPONSE_TIMEOUT_SECONDS = 5.0
+# A blocked write would keep a later STOP waiting, so give up on it instead.
+SERIAL_WRITE_TIMEOUT_SECONDS = 0.5
 FAULT_STATUSES = {
     'arduino-error',
     'connection-failed',
@@ -106,6 +108,11 @@ class ArduinoBridge(Node):
         self.motion_started = 0.0
         self.motion_duration = 0.0
         self.motion_active = False
+        # The Arduino answers in order, so an ARRIVED before this move's OK,MOVE is an older one.
+        self.move_acknowledged = False
+        # Operator STOPs the Arduino has not confirmed yet; no move is sent until it has.
+        self.holds_pending = 0
+        self.hold_sent_monotonic = 0.0
         self.sequence_index = 0
         self.sequence_active = False
         self.command_kind = 'idle'
@@ -135,7 +142,9 @@ class ArduinoBridge(Node):
         try:
             import serial
 
-            self.serial_port = serial.Serial(self.port, self.baud, timeout=0.1)
+            self.serial_port = serial.Serial(
+                self.port, self.baud, timeout=0.1,
+                write_timeout=SERIAL_WRITE_TIMEOUT_SECONDS)
             self.connected = True
             self.ready = False
             self.last_response_monotonic = time.monotonic()
@@ -171,6 +180,15 @@ class ArduinoBridge(Node):
             self.last_error = str(error)
             return False
 
+    def _request_hold(self):
+        """Send HOLD and, once moves are possible, expect its OK,HOLD; return False if unsent."""
+        if self.serial_port is None or not self._write_hold():
+            return False
+        if self.ready:
+            self.holds_pending += 1
+            self.hold_sent_monotonic = time.monotonic()
+        return True
+
     def _latch_fault(self, status, error):
         with self.state_lock:
             self._write_hold()
@@ -192,18 +210,26 @@ class ArduinoBridge(Node):
                 if self.faulted:
                     self.get_logger().warning('Ignoring READY while a fault is latched.')
                     return
+                if self.motion_active and self.move_acknowledged:
+                    # ID is only sent while idle, so this is the board's start-up message.
+                    self._latch_fault(
+                        'arduino-reset',
+                        'Arduino restarted during a move and drove its servos to HOME.')
+                    return
                 self.connected = True
                 self.ready = True
                 self.faulted = False
                 self.last_error = ''
-                self.last_status = 'ready'
+                if not self.holds_pending:
+                    self.last_status = 'ready'
                 return
             if line.startswith('ERROR,'):
                 self._latch_fault('arduino-error', line[6:])
                 return
             if line == 'OK,ARRIVED':
-                if not self.motion_active or self.stop_requested:
-                    self.get_logger().debug('Ignoring stale ARRIVED after cancellation.')
+                if (not self.motion_active or self.stop_requested
+                        or not self.move_acknowledged):
+                    self.get_logger().debug('Ignoring stale ARRIVED from an earlier move.')
                     return
                 self.current = list(self.target)
                 self.motion_active = False
@@ -218,9 +244,19 @@ class ArduinoBridge(Node):
                         self.sequence_active = False
                 return
             if line in ('OK,MOVE', 'OK,JOG'):
-                self.last_status = 'accepted'
+                self.move_acknowledged = True
+                if self.motion_active:
+                    self.last_status = 'accepted'
+                elif not self.holds_pending:
+                    # The hold switch was pressed just before this move reached the Arduino.
+                    if self._request_hold():
+                        self.last_status = 'hold-requested'
+                    else:
+                        self._latch_fault('serial-write-failed', self.last_error)
                 return
             if line in ('OK,HOLD', 'OK,SWITCH HOLD'):
+                if line == 'OK,HOLD' and self.holds_pending:
+                    self.holds_pending -= 1
                 self.motion_active = False
                 self.sequence_active = False
                 self.stop_requested = True
@@ -256,6 +292,9 @@ class ArduinoBridge(Node):
                 if not self.home_completed:
                     self.last_status = 'run-rejected-home-required'
                     return
+                if self.holds_pending:
+                    self.get_logger().warning('Ignoring RUN until the Arduino confirms STOP.')
+                    return
                 self.sequence_index = 0
                 self.sequence_active = True
                 self.stop_requested = False
@@ -263,6 +302,9 @@ class ArduinoBridge(Node):
             elif command == 'HOME':
                 if not self.connected or not self.ready or self.faulted:
                     self.last_status = 'home-rejected-not-ready'
+                    return
+                if self.holds_pending:
+                    self.get_logger().warning('Ignoring HOME until the Arduino confirms STOP.')
                     return
                 self.sequence_active = False
                 self.stop_requested = False
@@ -272,12 +314,16 @@ class ArduinoBridge(Node):
                 self.motion_active = False
                 self.stop_requested = True
                 self.command_kind = 'STOP'
-                if self.send_line('HOLD'):
-                    if self.dry_run:
-                        self.process_serial_line('OK,HOLD')
-                    else:
-                        self.last_status = 'hold-requested'
+                if self.dry_run:
+                    self.process_serial_line('OK,HOLD')
+                elif self.faulted:
+                    # The fault's own HOLD may not have reached the Arduino, so try again.
+                    self._write_hold()
+                elif self._request_hold():
+                    self.last_status = 'hold-requested'
                 else:
+                    if self.serial_port is not None:
+                        self._latch_fault('serial-write-failed', self.last_error)
                     self.last_status = 'hold-request-failed'
             else:
                 self.get_logger().warn(f'Ignoring unknown motion command: {command}')
@@ -309,6 +355,7 @@ class ArduinoBridge(Node):
             self.command_kind = command_kind
             command = 'MOVE,' + ','.join(f'{value:.2f}' for value in target)
             command += f',{int(self.motion_duration * 1000)}'
+            self.move_acknowledged = self.dry_run
             if self.send_line(command):
                 self.motion_active = True
                 self.last_status = 'move-requested'
@@ -323,6 +370,11 @@ class ArduinoBridge(Node):
                     and now - self.last_response_monotonic > HANDSHAKE_TIMEOUT_SECONDS
                 ):
                     self._latch_fault('handshake-timeout', 'Arduino handshake timed out.')
+                elif (
+                    self.holds_pending
+                    and now - self.hold_sent_monotonic > HANDSHAKE_TIMEOUT_SECONDS
+                ):
+                    self._latch_fault('hold-timeout', 'Arduino did not confirm STOP.')
                 elif (
                     self.motion_active
                     and self.last_response_monotonic is not None

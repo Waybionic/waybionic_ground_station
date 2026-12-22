@@ -24,8 +24,10 @@ jobs:
           fqbn: arduino:renesas_uno:unor4wifi
           sketch-paths: |
             - firmware/tool_board
+            - firmware/waybionic_uno_r4
           libraries: |
             - name: AccelStepper
+            - name: Servo
 
   compile-can-sketches:
     runs-on: ubuntu-24.04

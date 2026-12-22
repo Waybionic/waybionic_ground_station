@@ -66,19 +66,17 @@ class TestDriveHealthDiagnostics(unittest.TestCase):
     def _values(status):
         return {entry.key: entry.value for entry in status.values}
 
-    def _run_mock_cycle(self, command_frames, wall_time, monotonic_time):
+    def _run_mock_cycle(self, command_frames, monotonic_time):
         self.mock.bus.recv.side_effect = list(command_frames) + [None]
         self.mock.timer_callback()
         reply_frames = [call.args[0] for call in self.mock.bus.send.call_args_list]
         self.mock.bus.send.reset_mock()
         self.host.bus.recv.side_effect = reply_frames + [None]
-        with patch('waybionic_control.node.can_host.time.time', return_value=wall_time):
+        with patch('waybionic_control.node.can_host.time.monotonic',
+                   return_value=monotonic_time):
             self.host.read_bus()
             self.host.enabled.update(self.mock.enabled)
-            with patch(
-                    'waybionic_control.node.can_host.time.monotonic',
-                    return_value=monotonic_time):
-                self.host.publish_diagnostics()
+            self.host.publish_diagnostics()
         return self._statuses(self.host.diag_pub.publish.call_args[0][0])
 
     def test_all_six_axes_publish_health_state_values_and_levels(self):
@@ -102,9 +100,9 @@ class TestDriveHealthDiagnostics(unittest.TestCase):
         self.host.command_callback(commands)
         command_frames = [call.args[0] for call in self.host.bus.send.call_args_list]
 
-        self._run_mock_cycle(command_frames, wall_time=100.0, monotonic_time=10.0)
+        self._run_mock_cycle(command_frames, monotonic_time=10.0)
         self.mock.set_test_health_fault(4, 'not_responding')
-        statuses = self._run_mock_cycle([], wall_time=102.1, monotonic_time=12.1)
+        statuses = self._run_mock_cycle([], monotonic_time=12.1)
 
         self.assertEqual(set(statuses), {f'joint_{joint_id}' for joint_id in range(1, 7)})
         expected = {

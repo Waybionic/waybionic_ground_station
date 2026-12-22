@@ -8,6 +8,8 @@ VERSION = 1
 # clock), width, height and the JPEG length.
 HEADER = struct.Struct('<4sB3xQqHHI')
 MAX_JPEG_BYTES = 16 * 1024 * 1024
+# A ROS time holds its seconds in a signed 32-bit number.
+MAX_STAMP_NS = 2**31 * 10**9
 
 
 def pack(number, stamp_ns, width, height, jpeg):
@@ -24,6 +26,8 @@ def unpack_header(data):
         raise ValueError('not a version 1 WayBionic camera frame')
     if length > MAX_JPEG_BYTES:
         raise ValueError(f'frame of {length} bytes is larger than {MAX_JPEG_BYTES} bytes')
+    if not 0 <= stamp_ns < MAX_STAMP_NS:
+        raise ValueError(f'capture time {stamp_ns} ns does not fit a ROS time stamp')
     return number, stamp_ns, width, height, length
 
 

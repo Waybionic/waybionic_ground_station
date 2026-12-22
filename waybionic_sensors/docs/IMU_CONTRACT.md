@@ -99,7 +99,8 @@ Original timestamps are preserved. The publisher never rewrites an older
 sample's stamp to `now` to make it look fresh. A candidate older than the last
 accepted `stamp_ns` is rejected as out-of-order. A candidate that is in-order
 but already old relative to `now` is accepted with its original stamp and will
-show as STALE.
+show as STALE. A newest sample stamped more than `stale_timeout_sec` ahead of
+`now`, as after the clock is set back, also shows as STALE.
 
 ## Reader failure policy
 

@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -190,6 +191,42 @@ TEST_F(DiagnosticsTrafficFixture, OkDiagnosticsDoNotCarryAlertMessage)
   ASSERT_EQ(messages.size(), 1u);
   EXPECT_EQ(messages.front().status, DiagnosticStatus::Ok);
   EXPECT_FALSE(messages.front().alert_message.has_value());
+}
+
+TEST_F(DiagnosticsTrafficFixture, AFaultFromOneNodeSurvivesUpdatesFromAnotherAndTheClock)
+{
+  const auto source = makeSource();
+  auto other = makeArray(diagnostic_msgs::msg::DiagnosticStatus::OK, "1");
+  other.status.front().name = "imu.heartbeat";
+  auto fault = makeArray(diagnostic_msgs::msg::DiagnosticStatus::ERROR, "90");
+  fault.status.front().name = "drive.joint_1";
+
+  const auto status_of = [&](const std::string & name) -> std::optional<DiagnosticStatus> {
+      // A clock set back by an hour must not make old rows look new.
+      for (const auto & row : source->messages(now() - rclcpp::Duration(1h))) {
+        if (row.signal_name == name) {
+          return row.status;
+        }
+      }
+      return std::nullopt;
+    };
+
+  ASSERT_TRUE(waitFor([&]() {
+    publisher_->publish(fault);
+    publisher_->publish(makeArray(diagnostic_msgs::msg::DiagnosticStatus::OK, "42"));
+    return status_of("drive.joint_1") && status_of("board.temperature");
+  }, 10s));
+
+  // Only the other node keeps publishing, for longer than the stale limit.
+  const auto silent_since = std::chrono::steady_clock::now();
+  while (std::chrono::steady_clock::now() - silent_since < 6s) {
+    publisher_->publish(other);
+    std::this_thread::sleep_for(50ms);
+  }
+
+  EXPECT_TRUE(status_of("drive.joint_1") == DiagnosticStatus::Fault);
+  EXPECT_TRUE(status_of("board.temperature") == DiagnosticStatus::Stale);
+  EXPECT_TRUE(status_of("imu.heartbeat") == DiagnosticStatus::Ok);
 }
 
 TEST_F(DiagnosticsTrafficFixture, StopFreezesStateAndIgnoresLaterMessages)

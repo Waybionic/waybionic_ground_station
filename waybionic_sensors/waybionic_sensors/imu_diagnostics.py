@@ -107,14 +107,19 @@ class ImuDiagnosticsBuilder:
         return array
 
     def _age_sec(self, now_ns: int, last_reading: ImuReading) -> float:
-        """Return the age of ``last_reading`` in seconds, never negative."""
-        return max(0.0, (now_ns - last_reading.stamp_ns) / 1e9)
+        """Return the age of ``last_reading``; negative when stamped in the future."""
+        return (now_ns - last_reading.stamp_ns) / 1e9
 
     def _is_stale(self, now_ns: int, last_reading: Optional[ImuReading]) -> bool:
-        """Return True when no sample exists or the newest sample is too old."""
+        """
+        Return True when no sample shows that the IMU is streaming now.
+
+        A sample stamped further ahead than the timeout, as after the clock is
+        set back, says nothing about whether samples still arrive.
+        """
         if last_reading is None:
             return True
-        return self._age_sec(now_ns, last_reading) > self._stale_timeout_sec
+        return abs(self._age_sec(now_ns, last_reading)) > self._stale_timeout_sec
 
     def _heartbeat_status(
         self,
@@ -134,9 +139,15 @@ class ImuDiagnosticsBuilder:
             return status
 
         age_sec = self._age_sec(now_ns, last_reading)
-        status.values = _key_values(f'{age_sec:.2f}', 's')
+        status.values = _key_values(f'{max(0.0, age_sec):.2f}', 's')
 
-        if age_sec > self._stale_timeout_sec:
+        if age_sec < -self._stale_timeout_sec:
+            status.level = DiagnosticStatus.STALE
+            status.message = (
+                f'Newest IMU sample is stamped {-age_sec:.2f} s in the future; '
+                'was the clock set back?'
+            )
+        elif age_sec > self._stale_timeout_sec:
             status.level = DiagnosticStatus.STALE
             status.message = (
                 f'No IMU sample for {age_sec:.2f} s '

@@ -5,6 +5,7 @@ The bridge may run on another computer, so the receiver also watches the link: p
 how unevenly they arrive, the longest gap, and the round trip of a ping the bridge answers.
 """
 
+import math
 import socket
 import time
 
@@ -72,6 +73,8 @@ class JoyUdpReceiver(Node):
         self.address = (self.declare_parameter('bind_address', '127.0.0.1').value,
                         self.declare_parameter('port', 47300).value)
         self.timeout = self.declare_parameter('timeout_s', 0.5).value
+        if not 0.0 < self.timeout < math.inf:
+            raise ValueError('timeout_s must be a positive number')
         topic = self.declare_parameter('diagnostics_topic', '/diagnostics').value
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.socket.bind(self.address)
@@ -123,6 +126,10 @@ class JoyUdpReceiver(Node):
                 continue
             # A pause longer than the timeout means the bridge restarted and its count reset.
             resumed = self.last_packet is None or now - self.last_packet > self.timeout
+            if not resumed and sender != self.sender:
+                # A second program must not steer the arm, or press Start, over the bridge.
+                self.rejected += 1
+                continue
             if not resumed and not 0 < (sequence - self.sequence) & 0xFFFFFFFF < 0x80000000:
                 continue
             if resumed:

@@ -66,6 +66,14 @@ def test_heartbeat_goes_stale_past_the_timeout():
     assert 'timeout' in status.message
 
 
+def test_every_row_is_stale_when_the_clock_was_set_back():
+    # The last sample then looks new forever, although later ones are rejected.
+    array = build(make_reading(-3600.0))
+    assert len(array.status) == 4
+    assert all(status.level == DiagnosticStatus.STALE for status in array.status)
+    assert 'future' in status_named(array, HEARTBEAT_NAME).message
+
+
 def test_heartbeat_respects_a_custom_timeout():
     fresh = status_named(build(make_reading(1.5), stale_timeout_sec=3.0), HEARTBEAT_NAME)
     stale = status_named(build(make_reading(1.5), stale_timeout_sec=0.5), HEARTBEAT_NAME)

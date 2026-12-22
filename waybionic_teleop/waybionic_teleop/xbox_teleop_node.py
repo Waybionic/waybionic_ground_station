@@ -99,6 +99,7 @@ class XboxTeleop(Node):
         # The drives report their command gate here, including stops that teleop did not make.
         self.create_subscription(DiagnosticArray, diagnostics_topic, self.on_diagnostics, 10)
         self.last_tick = self.report_time = time.monotonic()
+        self.was_fresh = False
         self.create_timer(1.0 / float(params['rate_hz']), self.tick)
         self.create_timer(0.5, self.report)
 
@@ -112,6 +113,7 @@ class XboxTeleop(Node):
             self.get_logger().warning('Robot description changed: teleop disabled, arm held')
         self.measured.clear()
         self.measured_at.clear()
+        self.was_fresh = False
         joints = {joint for group in self.config.groups for joint in group.joints}
         try:
             limits = joint_limits(message.data, joints)
@@ -186,14 +188,13 @@ class XboxTeleop(Node):
             self.publish_enabled(False)
             return
         fresh = self.fresh(now)
+        resumed, self.was_fresh = fresh and not self.was_fresh, fresh
+        pressed = {name for name, index in BUTTON.items() if fresh and self.joy.buttons[index]}
         if elapsed >= self.timeout and self.teleop.enabled:
             self.teleop.disable(self.recent_measurement(now),
                                 'Host paused; release Start and press it again', warning=True)
             # A Start held through the pause must not count as a new press on the next tick.
-            self.teleop.held = {
-                name for name, index in BUTTON.items()
-                if fresh and self.joy.buttons[index]
-            }
+            self.teleop.held = pressed
             self.publish_enabled(False)
             self.publish_command()
             return
@@ -202,6 +203,9 @@ class XboxTeleop(Node):
                                 'Controller lost; press Start (Menu) to enable', warning=True)
             self.publish_enabled(False)
             self.publish_command()
+        if resumed:
+            # Nor must a Start already held when the controller connects or comes back.
+            self.teleop.held = pressed
         axes, buttons = (self.joy.axes, self.joy.buttons) if fresh else ((), ())
         updated = self.teleop.update(axes, buttons, self.recent_measurement(now), dt)
         self.publish_enabled(self.teleop.enabled and fresh)
@@ -321,7 +325,7 @@ class XboxTeleop(Node):
             speed = (f'{1000.0 * teleop.linear_speed:.1f} mm/s' if group.mode != 'joint'
                      else f'{math.degrees(teleop.speed):.0f} deg/s')
             low, high = self.config.tool_limits
-            closed = (self.measured.get(self.config.tool_joint, low) - low) / (high - low)
+            tool = self.recent_measurement(now).get(self.config.tool_joint)
             statuses += [
                 status('teleop.state', DiagnosticStatus.WARN if teleop.warning
                        else DiagnosticStatus.OK, 'enabled' if teleop.enabled else 'disabled',
@@ -329,7 +333,10 @@ class XboxTeleop(Node):
                 status('teleop.group', DiagnosticStatus.OK, group.name, '', group.describe()),
                 status('teleop.speed', DiagnosticStatus.OK, f'{self.speed_percent():.0f}', '%',
                        f'{speed} max; D-pad up/down changes it'),
-                status('teleop.tool', DiagnosticStatus.OK, f'{100.0 * closed:.0f}', '%',
+                status('teleop.tool', DiagnosticStatus.STALE, '', '%',
+                       'No recent position from the end effector') if tool is None else
+                status('teleop.tool', DiagnosticStatus.OK,
+                       f'{100.0 * (tool - low) / (high - low):.0f}', '%',
                        'closed (placeholder end effector); RT closes, LT opens'),
             ]
         message = DiagnosticArray(status=statuses)

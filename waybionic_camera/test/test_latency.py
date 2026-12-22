@@ -27,6 +27,16 @@ def test_old_frames_leave_the_window():
     assert stats.summary(13.0) is None
 
 
+def test_a_clock_set_back_does_not_make_a_stopped_stream_look_live():
+    stats = FrameStats(window_s=5.0)
+    stats.add(1000.0, 1000.04)
+    assert stats.summary(400.0) is None
+    stats.add(1001.0, 1001.04)
+    stats.add(401.0, 401.04)
+    assert stats.summary(401.04)['max_ms'] == pytest.approx(40.0)
+    assert stats.summary(407.0) is None
+
+
 def test_the_rate_falls_as_soon_as_the_frames_stop():
     stats = FrameStats(window_s=5.0)
     for index in range(91):

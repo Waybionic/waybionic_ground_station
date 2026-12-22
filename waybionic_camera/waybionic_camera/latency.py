@@ -3,6 +3,9 @@
 from collections import deque
 import math
 
+# Frames received at most this far in the future are just the order two clock reads came in.
+CLOCK_STEP_S = 1.0
+
 
 class FrameStats:
     """Keep the frames of the last few seconds: when each was captured and received."""
@@ -12,7 +15,13 @@ class FrameStats:
         self.frames = deque()
         self.total = 0
 
+    def restart_after_clock_step(self, now_s):
+        """Forget frames received in the future: the clock was set back since."""
+        if self.frames and now_s < self.frames[-1][1] - CLOCK_STEP_S:
+            self.frames.clear()
+
     def add(self, captured_s, received_s):
+        self.restart_after_clock_step(received_s)
         self.frames.append((captured_s, received_s))
         self.total += 1
         while self.frames and received_s - self.frames[0][1] > self.window:
@@ -24,6 +33,7 @@ class FrameStats:
 
         Return None without frames.
         """
+        self.restart_after_clock_step(now_s)
         while self.frames and now_s - self.frames[0][1] > self.window:
             self.frames.popleft()
         if not self.frames:
