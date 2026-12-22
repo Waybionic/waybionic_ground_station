@@ -75,7 +75,7 @@ Mapping guidance:
 - `DiagnosticStatus.values` may provide `value` and `unit` keys. If those keys are not present, the first non-empty key/value pair is shown as a value with the key as the unit/label.
 - `DiagnosticArray.header.stamp` is used as the row timestamp. If it is unset, receive time is used.
 - If no live message has arrived, the panel shows `Live diagnostics mode active` and `Waiting for <topic> messages` instead of mock data.
-- If the latest live message is old, the panel marks rows stale.
+- Several nodes may publish on the topic. The panel keeps the newest row of each signal name, and marks a row stale when that signal has had no update for five seconds. A fault stays a fault.
 
 The Qt/RViz UI should depend on `DiagnosticMessage`, not raw ROS message internals. This keeps mock data, future backend diagnostics, and any future simulator diagnostics on the same path.
 

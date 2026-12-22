@@ -69,7 +69,7 @@ namespace waybionic_rviz_plugins
     home_button_ = new QPushButton("↩  HOME");
     stop_button_ = new QPushButton("■  STOP");
 
-    stop_button_->setEnabled(false);
+    // STOP is never disabled: a lost or late status must not take it away from the operator.
 
     connect(run_button_, &QPushButton::clicked, this, [this]()
             { runTest(); });
@@ -107,7 +107,6 @@ namespace waybionic_rviz_plugins
 
     run_button_->setEnabled(false);
     home_button_->setEnabled(false);
-    stop_button_->setEnabled(true);
 
     publishCommand("RUN");
   }
@@ -121,7 +120,6 @@ namespace waybionic_rviz_plugins
 
     run_button_->setEnabled(false);
     home_button_->setEnabled(false);
-    stop_button_->setEnabled(true);
 
     publishCommand("HOME");
   }
@@ -136,7 +134,6 @@ namespace waybionic_rviz_plugins
 
     run_button_->setEnabled(false);
     home_button_->setEnabled(false);
-    stop_button_->setEnabled(false);
   }
 
   void MotionTestPanel::publishCommand(const std::string &command)
@@ -162,35 +159,35 @@ namespace waybionic_rviz_plugins
       result_label_->setText(status == "COMPLETE" ? "Motion sequence complete." : "Ready.");
       run_button_->setEnabled(true);
       home_button_->setEnabled(true);
-      stop_button_->setEnabled(false);
     } else if (status == "HOME_REQUIRED") {
       test_running_ = false;
       status_label_->setText("HOME REQUIRED");
       result_label_->setText("Move to HOME before running the sequence.");
       run_button_->setEnabled(false);
       home_button_->setEnabled(true);
-      stop_button_->setEnabled(false);
+    } else if (status == "RUNNING" || status == "HOME") {
+      // The motion may have been started elsewhere, or before this panel was opened.
+      status_label_->setText(status == "HOME" ? "Moving to HOME" : "RUNNING");
+      run_button_->setEnabled(false);
+      home_button_->setEnabled(false);
     } else if (status == "CONNECTING") {
       test_running_ = false;
       status_label_->setText("CONNECTING");
       result_label_->setText("Waiting for the Arduino handshake.");
       run_button_->setEnabled(false);
       home_button_->setEnabled(false);
-      stop_button_->setEnabled(false);
     } else if (status == "STOP_REQUESTED") {
       test_running_ = false;
       status_label_->setText("STOP REQUESTED");
       result_label_->setText("Waiting for the Arduino to confirm HOLD.");
       run_button_->setEnabled(false);
       home_button_->setEnabled(false);
-      stop_button_->setEnabled(false);
     } else if (status == "STOPPED" || status == "FAULT" || status == "ERROR") {
       test_running_ = false;
       status_label_->setText(status);
       result_label_->setText("Motion unavailable or stopped.");
       run_button_->setEnabled(status == "STOPPED");
       home_button_->setEnabled(status == "STOPPED");
-      stop_button_->setEnabled(false);
     } }, Qt::QueuedConnection);
   }
 

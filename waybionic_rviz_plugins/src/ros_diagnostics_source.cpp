@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
@@ -15,7 +16,12 @@ namespace waybionic_rviz_plugins
 namespace
 {
 
-constexpr double kStaleAfterSeconds = 5.0;
+constexpr std::chrono::seconds kStaleAfter{5};
+
+bool isStale(const std::chrono::steady_clock::time_point received_at)
+{
+  return std::chrono::steady_clock::now() - received_at > kStaleAfter;
+}
 
 DiagnosticStatus mapLevel(const unsigned char level)
 {
@@ -123,7 +129,7 @@ void RosDiagnosticsSource::stop()
 
   // Retiring under the lock means a callback that is mid-write completes first,
   // and any later dispatch of an already-queued message becomes a no-op. The
-  // wait is bounded by one vector assignment, so the UI thread is not blocked.
+  // wait is bounded by merging one message, so the UI thread is not blocked.
   std::lock_guard<std::mutex> lock(state_->mutex);
   state_->active = false;
 }
@@ -142,15 +148,14 @@ std::string RosDiagnosticsSource::sourceName() const
   return "ROS " + diagnostics_topic_;
 }
 
-std::string RosDiagnosticsSource::connectionStatus(const rclcpp::Time & now) const
+std::string RosDiagnosticsSource::connectionStatus(const rclcpp::Time & /*now*/) const
 {
   std::lock_guard<std::mutex> lock(state_->mutex);
   if (!state_->has_received) {
     return "Waiting for " + diagnostics_topic_;
   }
 
-  const double age_seconds = std::max(0.0, (now - state_->last_received_time).seconds());
-  if (age_seconds > kStaleAfterSeconds) {
+  if (isStale(state_->last_received_at)) {
     return "No recent messages on " + diagnostics_topic_;
   }
 
@@ -171,14 +176,14 @@ std::vector<DiagnosticMessage> RosDiagnosticsSource::messages(const rclcpp::Time
     }};
   }
 
-  auto messages = state_->latest_messages;
-  const double age_seconds = std::max(0.0, (now - state_->last_received_time).seconds());
-  if (age_seconds <= kStaleAfterSeconds) {
-    return messages;
-  }
-
-  for (auto & message : messages) {
-    if (message.status == DiagnosticStatus::Ok || message.status == DiagnosticStatus::Warn) {
+  std::vector<DiagnosticMessage> messages;
+  messages.reserve(state_->rows.size());
+  for (const auto & row : state_->rows) {
+    messages.push_back(row.message);
+    auto & message = messages.back();
+    if (isStale(row.received_at) &&
+      (message.status == DiagnosticStatus::Ok || message.status == DiagnosticStatus::Warn))
+    {
       message.status = DiagnosticStatus::Stale;
       message.alert_message = "No recent update from " + diagnostics_topic_;
     }
@@ -190,12 +195,11 @@ void RosDiagnosticsSource::handleMessage(
   const std::shared_ptr<SharedState> & state,
   const diagnostic_msgs::msg::DiagnosticArray & message)
 {
-  rclcpp::Clock system_clock(RCL_SYSTEM_TIME);
-  const auto received_at = system_clock.now();
   rclcpp::Time timestamp(message.header.stamp, RCL_SYSTEM_TIME);
   if (timestamp.nanoseconds() == 0) {
-    timestamp = received_at;
+    timestamp = rclcpp::Clock(RCL_SYSTEM_TIME).now();
   }
+  const auto received_at = std::chrono::steady_clock::now();
 
   std::vector<DiagnosticMessage> normalized_messages;
   normalized_messages.reserve(message.status.size());
@@ -207,8 +211,18 @@ void RosDiagnosticsSource::handleMessage(
   if (!state->active) {
     return;
   }
-  state->latest_messages = std::move(normalized_messages);
-  state->last_received_time = received_at;
+  for (auto & normalized : normalized_messages) {
+    const auto row = std::find_if(
+      state->rows.begin(), state->rows.end(), [&normalized](const Row & existing) {
+        return existing.message.signal_name == normalized.signal_name;
+      });
+    if (row == state->rows.end()) {
+      state->rows.push_back({std::move(normalized), received_at});
+    } else {
+      *row = {std::move(normalized), received_at};
+    }
+  }
+  state->last_received_at = received_at;
   state->has_received = true;
 }
 

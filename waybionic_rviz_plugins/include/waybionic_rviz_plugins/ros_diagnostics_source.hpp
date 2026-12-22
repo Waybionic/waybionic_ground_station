@@ -1,6 +1,7 @@
 #ifndef WAYBIONIC_RVIZ_PLUGINS__ROS_DIAGNOSTICS_SOURCE_HPP_
 #define WAYBIONIC_RVIZ_PLUGINS__ROS_DIAGNOSTICS_SOURCE_HPP_
 
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -46,13 +47,23 @@ public:
   std::vector<DiagnosticMessage> messages(const rclcpp::Time & now) const override;
 
 private:
+  /// The newest row of one signal. Its age is measured on the steady clock, so
+  /// setting the system clock back cannot make a dead signal look live.
+  struct Row
+  {
+    DiagnosticMessage message;
+    std::chrono::steady_clock::time_point received_at;
+  };
+
   /// Data shared between the executor thread and the Qt thread. Held by
   /// shared_ptr so the subscription callback always operates on live memory.
   struct SharedState
   {
     mutable std::mutex mutex;
-    std::vector<DiagnosticMessage> latest_messages;
-    rclcpp::Time last_received_time{0, 0, RCL_SYSTEM_TIME};
+    // One row per signal name, because several nodes publish on the same topic
+    // and each array only holds its own node's signals.
+    std::vector<Row> rows;
+    std::chrono::steady_clock::time_point last_received_at;
     bool has_received{false};
     bool active{true};
   };
