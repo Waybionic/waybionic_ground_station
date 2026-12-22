@@ -14,13 +14,13 @@
     JOG,servoNumber,deltaDegrees,durationMs
     HOLD
 
-  Angles are physical 270-degree servo angles.
+  Angles are physical 270-degree servo angles. While the hold switch is pressed,
+  MOVE and JOG are refused with OK,SWITCH HOLD.
 */
 
 #include <Servo.h>
-#include <math.h>
-#include <stdlib.h>
 #include <string.h>
+#include "command_parser.h"
 
 const byte SERVO_COUNT = 4;
 const byte SERVO_PINS[SERVO_COUNT] = {1, 2, 3, 4};
@@ -45,12 +45,12 @@ unsigned long moveDurationMs = 3000;
 unsigned long lastServoUpdateMs = 0;
 const unsigned long SERVO_UPDATE_INTERVAL_MS = 20;
 
-char serialLine[128];
-byte serialLength = 0;
+LineReader serialReader;
 
 void readSerialCommands();
 void processCommand(char *line);
 void updateMotion();
+bool holdSwitchPressed();
 void updateHoldSwitch();
 void startMove(const float requested[], unsigned long durationMs);
 void writeAllOutputs();
@@ -83,32 +83,16 @@ void readSerialCommands()
 {
   while (Serial.available() > 0)
   {
-    char incoming = Serial.read();
-
-    if (incoming == '\r')
+    switch (serialReader.add(Serial.read()))
     {
-      continue;
-    }
-
-    if (incoming == '\n')
-    {
-      serialLine[serialLength] = '\0';
-      if (serialLength > 0)
-      {
-        processCommand(serialLine);
-      }
-      serialLength = 0;
-      continue;
-    }
-
-    if (serialLength < sizeof(serialLine) - 1)
-    {
-      serialLine[serialLength++] = incoming;
-    }
-    else
-    {
-      serialLength = 0;
-      Serial.println("ERROR,line too long");
+      case LineReader::LINE:
+        processCommand(serialReader.line());
+        break;
+      case LineReader::TOO_LONG:
+        Serial.println("ERROR,line too long");
+        break;
+      case LineReader::NONE:
+        break;
     }
   }
 }
@@ -142,10 +126,18 @@ void processCommand(char *line)
       return;
     }
 
-    int servoNumber = atoi(servoToken);
-    if (servoNumber < 1 || servoNumber > SERVO_COUNT)
+    unsigned long servoNumber;
+    if (!parseWholeNumber(servoToken, servoNumber) || servoNumber < 1 || servoNumber > SERVO_COUNT)
     {
       Serial.println("ERROR,invalid servo number");
+      return;
+    }
+    float delta;
+    unsigned long duration;
+    if (!parseNumber(deltaToken, delta) || !parseWholeNumber(durationToken, duration)
+        || strtok_r(nullptr, ",", &savePointer) != nullptr)
+    {
+      Serial.println("ERROR,invalid number");
       return;
     }
 
@@ -154,7 +146,7 @@ void processCommand(char *line)
     {
       requested[servo] = currentAngle[servo];
     }
-    requested[servoNumber - 1] += atof(deltaToken);
+    requested[servoNumber - 1] += delta;
 
     if (!anglesAreSafe(requested))
     {
@@ -162,7 +154,11 @@ void processCommand(char *line)
       return;
     }
 
-    unsigned long duration = strtoul(durationToken, nullptr, 10);
+    if (holdSwitchPressed())
+    {
+      Serial.println("OK,SWITCH HOLD");
+      return;
+    }
     startMove(requested, constrain(duration, 300UL, 15000UL));
     Serial.println("OK,JOG");
     return;
@@ -183,13 +179,23 @@ void processCommand(char *line)
       Serial.println("ERROR,missing servo angle");
       return;
     }
-    requested[servo] = atof(token);
+    if (!parseNumber(token, requested[servo]))
+    {
+      Serial.println("ERROR,invalid number");
+      return;
+    }
   }
 
   token = strtok_r(nullptr, ",", &savePointer);
   if (token == nullptr)
   {
     Serial.println("ERROR,missing duration");
+    return;
+  }
+  unsigned long duration;
+  if (!parseWholeNumber(token, duration) || strtok_r(nullptr, ",", &savePointer) != nullptr)
+  {
+    Serial.println("ERROR,invalid number");
     return;
   }
 
@@ -199,7 +205,12 @@ void processCommand(char *line)
     return;
   }
 
-  unsigned long duration = strtoul(token, nullptr, 10);
+  if (holdSwitchPressed())
+  {
+    // The switch would cancel the move at once, so do not report it as accepted.
+    Serial.println("OK,SWITCH HOLD");
+    return;
+  }
   startMove(requested, constrain(duration, 300UL, 15000UL));
   Serial.println("OK,MOVE");
 }
@@ -229,9 +240,14 @@ bool anglesAreSafe(const float values[])
   return true;
 }
 
+bool holdSwitchPressed()
+{
+  return digitalRead(HOLD_SWITCH_PIN) == LOW;
+}
+
 void updateHoldSwitch()
 {
-  bool pressed = digitalRead(HOLD_SWITCH_PIN) == LOW;
+  bool pressed = holdSwitchPressed();
   if (pressed)
   {
     moving = false;
