@@ -110,8 +110,8 @@ class TestCanControlLogic(unittest.TestCase):
     def test_six_node_configuration_and_stale_detection(self):
         self.assertEqual(len(self.node.last_seen), 6)
 
-        self.node.last_seen[1] = time.time()
-        self.node.last_seen[2] = time.time() - 10.0
+        self.node.last_seen[1] = time.monotonic()
+        self.node.last_seen[2] = time.monotonic() - 10.0
 
         self.node.diag_pub.publish = MagicMock()
 
@@ -128,7 +128,7 @@ class TestCanControlLogic(unittest.TestCase):
         self.assertEqual(statuses['joint_2'].message, 'STALE (No heartbeat)')
 
     def test_health_zero_reports_error(self):
-        self.node.last_seen[3] = time.time()
+        self.node.last_seen[3] = time.monotonic()
         self.node.healths[3] = 0
         self.node.faults[3] = 0
 
@@ -253,6 +253,59 @@ class TestCanControlLogic(unittest.TestCase):
         finally:
             node.destroy_node()
 
+    def _link_status(self):
+        self.node.diag_pub.publish = MagicMock()
+        self.node.publish_diagnostics()
+        published = self.node.diag_pub.publish.call_args[0][0]
+        return [s for s in published.status if s.name == 'can.bus: Link Status'][0]
+
+    def test_a_receive_failure_is_reported_until_a_frame_arrives(self):
+        self.node.bus.recv.side_effect = can.CanOperationError('Network is down')
+        self.node.read_bus()
+        link = self._link_status()
+        self.assertEqual(link.level, DiagnosticStatus.ERROR)
+        self.assertIn('Network is down', link.message)
+
+        self.node.bus.recv.side_effect = [
+            can.Message(arbitration_id=codec.STATE_BASE_ID + 1,
+                        data=codec.encode_joint_state(0.0, 0.0, 1, 0),
+                        is_extended_id=False), None]
+        self.node.read_bus()
+        self.assertEqual(self._link_status().level, DiagnosticStatus.OK)
+
+    def test_a_send_failure_is_reported(self):
+        self.node.bus.send.side_effect = OSError('No buffer space available')
+        self.node.command_callback(JointState(name=['joint_1'], position=[0.5]))
+        self.assertEqual(self._link_status().level, DiagnosticStatus.ERROR)
+
+    def test_extended_remote_and_error_frames_are_not_drive_states(self):
+        last_seen = dict(self.node.last_seen)
+        self.node.bus.recv.side_effect = [
+            can.Message(arbitration_id=codec.STATE_BASE_ID + 1,
+                        data=codec.encode_joint_state(0.0, 0.0, 1, 0), **flags)
+            for flags in ({'is_extended_id': True},
+                          {'is_extended_id': False, 'is_error_frame': True},
+                          {'is_extended_id': False, 'is_remote_frame': True})] + [None]
+        self.node.read_bus()
+        self.assertEqual(self.node.last_seen, last_seen)
+
+    def test_a_silent_drive_goes_stale_after_the_clock_is_set_back(self):
+        self.node.bus.recv.side_effect = [
+            can.Message(arbitration_id=codec.STATE_BASE_ID + 1,
+                        data=codec.encode_joint_state(0.0, 0.0, 1, 0),
+                        is_extended_id=False), None]
+        self.node.read_bus()
+        self.node.diag_pub.publish = MagicMock()
+        wall, steady = time.time(), time.monotonic()
+        with patch('waybionic_control.node.can_host.time.time',
+                   return_value=wall - 3600.0), \
+                patch('waybionic_control.node.can_host.time.monotonic',
+                      return_value=steady + 10.0):
+            self.node.publish_diagnostics()
+        statuses = {s.hardware_id: s
+                    for s in self.node.diag_pub.publish.call_args[0][0].status}
+        self.assertEqual(statuses['joint_1'].level, DiagnosticStatus.STALE)
+
     def test_explicit_udp_transport_selected(self):
         node = CanHostNode(parameter_overrides=[
             Parameter('transport', Parameter.Type.STRING, 'udp_multicast')])
@@ -273,7 +326,7 @@ class TestCanControlLogic(unittest.TestCase):
     def test_fault_and_stale_recovery(self):
         self.node.diag_pub.publish = MagicMock()
 
-        self.node.last_seen[4] = time.time() - 10.0
+        self.node.last_seen[4] = time.monotonic() - 10.0
         self.node.publish_diagnostics()
         statuses = {s.hardware_id: s
                     for s in self.node.diag_pub.publish.call_args[0][0].status}

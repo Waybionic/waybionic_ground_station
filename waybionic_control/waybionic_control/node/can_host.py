@@ -24,6 +24,9 @@ from sensor_msgs.msg import JointState
 from waybionic_control.drive_health import DriveHealthMonitor, DriveHealthState
 from waybionic_control.protocol import codec
 
+# Monotonic time of a reply that never came: always stale, but still a finite age.
+NEVER_SEEN = -1.0e9
+
 
 class CanHostNode(Node):
     """Node that translates ROS JointState messages to CAN frames and monitors health."""
@@ -79,7 +82,7 @@ class CanHostNode(Node):
                 f'Unknown transport {self.transport!r}; '
                 "expected 'socketcan' or 'udp_multicast'.")
 
-        self.last_seen = {i: 0.0 for i in range(1, 7)}
+        self.last_seen = {i: NEVER_SEEN for i in range(1, 7)}
         self.faults = {i: 0 for i in range(1, 7)}
         self.healths = {i: 1 for i in range(1, 7)}
         self.targets = {i: None for i in range(1, 7)}
@@ -88,7 +91,7 @@ class CanHostNode(Node):
         self.enabled = {i: True for i in range(1, 7)}
         self.drive_health_monitors = {
             i: DriveHealthMonitor() for i in range(1, 7)}
-        self.last_cmd_time = 0.0
+        self.last_cmd_time = None
 
         self.create_timer(0.05, self.read_bus)
         self.create_timer(1.0, self.publish_diagnostics)
@@ -112,7 +115,7 @@ class CanHostNode(Node):
                 throttle_duration_sec=5.0)
             return
 
-        self.last_cmd_time = time.time()
+        self.last_cmd_time = time.monotonic()
         for i, name in enumerate(msg.name):
             if name.startswith('joint_'):
                 if i >= len(msg.position):
@@ -132,10 +135,14 @@ class CanHostNode(Node):
                             is_extended_id=False,
                             is_fd=True
                         )
-                        self.bus.send(can_msg)
+                        try:
+                            self.bus.send(can_msg)
+                        except (can.CanError, OSError) as e:
+                            self.bus_error = f'send failed: {e}'
+                            raise
                         self.targets[joint_id] = target_pos
                         self.commanded_velocities[joint_id] = target_vel
-                except (ValueError, IndexError, can.CanError) as e:
+                except (ValueError, IndexError, can.CanError, OSError) as e:
                     self.get_logger().error(f'Command error: {e}')
 
     def read_bus(self):
@@ -144,15 +151,27 @@ class CanHostNode(Node):
 
         # Process max 100 messages per tick to prevent infinite blocking
         for _ in range(100):
-            msg = self.bus.recv(0.0)
+            try:
+                msg = self.bus.recv(0.0)
+            except (can.CanError, OSError) as e:
+                self.bus_error = f'receive failed: {e}'
+                self.get_logger().error(
+                    f'CAN receive failed: {e}', throttle_duration_sec=5.0)
+                break
             if msg is None:
                 break
+            if msg.is_error_frame:
+                continue
+            # Any other frame shows that the link works again.
+            self.bus_error = None
+            if msg.is_extended_id or msg.is_remote_frame:
+                continue
 
             if codec.STATE_BASE_ID + 1 <= msg.arbitration_id <= codec.STATE_BASE_ID + 6:
                 joint_id = msg.arbitration_id - codec.STATE_BASE_ID
                 try:
                     pos, vel, health, fault = codec.decode_joint_state(msg.data)
-                    self.last_seen[joint_id] = time.time()
+                    self.last_seen[joint_id] = time.monotonic()
                     self.positions[joint_id] = pos
                     self.faults[joint_id] = fault
                     self.healths[joint_id] = health
@@ -171,13 +190,19 @@ class CanHostNode(Node):
     def publish_diagnostics(self):
         diag_array = DiagnosticArray()
         diag_array.header.stamp = self.get_clock().now().to_msg()
-        current_time = time.time()
+        monotonic_now = time.monotonic()
 
         if self.bus is None:
             bus_stat = DiagnosticStatus(
                 name='can.bus: Link Status',
                 level=DiagnosticStatus.ERROR,
                 message=f'DOWN ({self.transport} init failed: {self.bus_error})'
+            )
+        elif self.bus_error is not None:
+            bus_stat = DiagnosticStatus(
+                name='can.bus: Link Status',
+                level=DiagnosticStatus.ERROR,
+                message=f'DEGRADED ({self.transport} {self.bus_error})'
             )
         else:
             bus_stat = DiagnosticStatus(
@@ -190,8 +215,9 @@ class CanHostNode(Node):
         diag_array.status.append(bus_stat)
 
         cmd_stat = DiagnosticStatus(name='can.bus: Command Age')
-        cmd_age = current_time - self.last_cmd_time
-        if self.last_cmd_time == 0.0:
+        cmd_age = (None if self.last_cmd_time is None
+                   else monotonic_now - self.last_cmd_time)
+        if cmd_age is None:
             cmd_stat.level = DiagnosticStatus.WARN
             cmd_stat.message = 'NO COMMANDS RECEIVED YET'
         elif cmd_age > 1.0:
@@ -202,7 +228,6 @@ class CanHostNode(Node):
             cmd_stat.message = f'ACTIVE ({cmd_age:.1f}s ago)'
         diag_array.status.append(cmd_stat)
 
-        monotonic_now = time.monotonic()
         for joint_id in range(1, 7):
             status = DiagnosticStatus()
             status.name = f'can.bus: Joint {joint_id} Health'
@@ -216,7 +241,7 @@ class CanHostNode(Node):
             position_error_degrees = (
                 math.degrees(target_radians - encoder_radians)
                 if has_error_data else None)
-            reply_age = current_time - self.last_seen[joint_id]
+            reply_age = monotonic_now - self.last_seen[joint_id]
             motion_commanded = self.commanded_velocities[joint_id] != 0.0
             drive_state = self.drive_health_monitors[joint_id].evaluate(
                 target_position=math.degrees(target_radians),
