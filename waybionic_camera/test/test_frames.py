@@ -35,5 +35,8 @@ def test_bad_headers_are_rejected():
     with pytest.raises(ValueError):
         frames.unpack_header(frames.HEADER.pack(frames.MAGIC, frames.VERSION, 1, 0, 640, 480,
                                                 frames.MAX_JPEG_BYTES + 1))
+    for stamp_ns in (-1, 2**31 * 10**9):
+        with pytest.raises(ValueError):
+            frames.unpack_header(frames.pack(1, stamp_ns, 640, 480, b''))
     with pytest.raises(ValueError):
         frames.pack(1, 0, 640, 480, bytes(frames.MAX_JPEG_BYTES + 1))

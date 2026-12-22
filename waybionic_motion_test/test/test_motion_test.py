@@ -63,6 +63,18 @@ class TestMotionTest(unittest.TestCase):
         self.assertEqual(node.current, node.home)
         self.assertEqual(node.sequence_index, 0)
 
+    def test_a_segment_duration_that_is_not_a_positive_number_is_refused(self):
+        import rclpy
+        from waybionic_motion_test.motion_test import MotionTestNode
+
+        for value in ('.nan', '.inf', '0.0'):
+            rclpy.init(args=['--ros-args', '-p', f'segment_duration:={value}'])
+            try:
+                with self.assertRaises(ValueError):
+                    MotionTestNode()
+            finally:
+                rclpy.shutdown()
+
 
 if __name__ == '__main__':
     unittest.main()
