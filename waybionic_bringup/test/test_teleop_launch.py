@@ -161,6 +161,9 @@ class TestTeleop(unittest.TestCase):
             return diagnostics['teleop.group'].values[0].value
 
         try:
+            # The receiver ignores this new bridge until the other test's one has been quiet
+            # for its 0.5 s timeout.
+            hold(0.7)
             deadline = time.monotonic() + 30.0
             while time.monotonic() < deadline and not (
                     'teleop.group' in diagnostics

@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 import time
 
+from diagnostic_msgs.msg import DiagnosticStatus
 import pytest
 import rclpy
 from rclpy.parameter import Parameter
@@ -93,6 +94,45 @@ def test_a_host_pause_disables_even_if_controller_packets_look_fresh(node, monke
     assert node.teleop.enabled and enabled[-1].data is True
 
 
+def test_a_start_held_while_the_controller_reconnects_does_not_enable(node):
+    node.load(String(data=URDF))
+    pose = dict.fromkeys(node.teleop.limits, 0.1)
+    node.on_joint_states(JointState(name=list(pose), position=list(pose.values())))
+    # Held when the controller first connects, and again when it comes back.
+    tick(node, 'start')
+    assert not node.teleop.enabled
+    tick(node)
+    tick(node, 'start')
+    assert node.teleop.enabled
+    node.joy_time -= node.timeout + 1.0
+    node.last_tick = time.monotonic()
+    node.tick()
+    assert not node.teleop.enabled
+    tick(node, 'start')
+    assert not node.teleop.enabled
+    tick(node)
+    tick(node, 'start')
+    assert node.teleop.enabled
+
+
+def test_the_tool_row_is_stale_without_a_recent_position(node, monkeypatch):
+    reports = []
+    monkeypatch.setattr(node.diagnostics_publisher, 'publish', reports.append)
+
+    def tool_row():
+        node.report()
+        row = next(row for row in reports[-1].status if row.name == 'teleop.tool')
+        return row.level, row.values[0].value
+
+    node.load(String(data=URDF))
+    assert tool_row() == (DiagnosticStatus.STALE, '')
+    tool = node.config.tool_joint
+    node.on_joint_states(JointState(name=[tool], position=[node.config.tool_limits[1]]))
+    assert tool_row() == (DiagnosticStatus.OK, '100')
+    node.measured_at[tool] -= node.timeout + 1.0
+    assert tool_row() == (DiagnosticStatus.STALE, '')
+
+
 def test_a_late_tick_moves_the_targets_at_most_two_periods(node):
     ready(node)
     for _ in range(20):
@@ -159,6 +199,7 @@ def test_stale_joint_feedback_cannot_be_used_to_enable(node):
     pose = dict.fromkeys(node.teleop.limits, 0.1)
     node.on_joint_states(JointState(name=list(pose), position=list(pose.values())))
     node.measured_at = {name: time.monotonic() - node.timeout - 1 for name in pose}
+    tick(node)
     tick(node, 'start')
     assert not node.teleop.enabled and 'joint_1' in node.teleop.note
     node.on_joint_states(JointState(name=list(pose), position=list(pose.values())))
