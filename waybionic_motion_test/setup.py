@@ -14,6 +14,7 @@ setup(
     zip_safe=True,
     description='RViz visual motion testing for the WayBionic robot.',
     license='Apache-2.0',
+    tests_require=['pytest'],
     entry_points={
         'console_scripts': [
             'motion_test = waybionic_motion_test.motion_test:main',
