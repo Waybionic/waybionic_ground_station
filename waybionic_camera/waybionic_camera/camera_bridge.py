@@ -52,7 +52,7 @@ def main():
     capture = open_camera(cv2, args)
     # A local video file can stand in for a camera: it loops at the requested frame rate.
     video_file = os.path.isfile(args.camera)
-    number, sender, report = 0, None, time.monotonic()
+    number, sender, report, rewound = 0, None, time.monotonic(), False
     next_frame = report
     resolution = time.get_clock_info('time').resolution
     if resolution > 1e-3:
@@ -65,15 +65,19 @@ def main():
             ok, image = capture.read()
             stamp_ns = time.time_ns()
             if not ok:
-                if video_file:
+                if video_file and not rewound:
                     capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    rewound = True
                     continue
                 raise SystemExit('The camera stopped sending frames')
+            rewound = False
             if sender is None:
                 try:
                     sender = socket.create_connection((args.host, args.port), timeout=1.0)
                     sender.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     print('Connected to the ground station')
+                    # A video file must not race through the time spent waiting.
+                    next_frame = time.monotonic()
                 except OSError:
                     time.sleep(0.5)
                     continue
