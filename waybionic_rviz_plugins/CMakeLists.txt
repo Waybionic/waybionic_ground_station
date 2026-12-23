@@ -118,6 +118,12 @@ if(BUILD_TESTING)
     TIMEOUT 120
   )
 
+  ament_add_pytest_test(
+    test_temporary_diagnostics_launch
+    test/test_temporary_diagnostics_launch.py
+    TIMEOUT 60
+  )
+
   # Built from sources directly so the stress test links neither Qt nor RViz and
   # can run headless.
   ament_add_gtest(test_ros_diagnostics_source
@@ -133,6 +139,14 @@ if(BUILD_TESTING)
       diagnostic_msgs
       rclcpp
     )
+  endif()
+
+  ament_add_gtest(test_alert_text test/test_alert_text.cpp)
+  if(TARGET test_alert_text)
+    target_include_directories(test_alert_text PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+    ament_target_dependencies(test_alert_text rclcpp)
   endif()
 endif()
 

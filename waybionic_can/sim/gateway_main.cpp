@@ -17,6 +17,7 @@
 #include "common/GatewayLogic.h"
 #include "common/MksFrame.h"
 #include "sim/Clock.h"
+#include "sim/GatewayCommand.h"
 #include "sim/SocketCanTransport.h"
 
 namespace
@@ -43,78 +44,6 @@ const char * kHelp =
   "  estop <id>                    EMERGENCY_STOP F7h\n"
   "  raw <ID#HEX>                  send any frame, e.g. raw 002#3134 (bad checksum)\n"
   "  wait <ms> | status | help | quit\n";
-
-bool parseCandump(const std::string & text, Frame & out)
-{
-  const size_t hash = text.find('#');
-  if (hash == std::string::npos || hash == 0 || hash > 3) {
-    return false;
-  }
-  const std::string hex = text.substr(hash + 1);
-  if (hex.size() % 2 != 0 || hex.size() > 16) {
-    return false;
-  }
-  char * end = nullptr;
-  const unsigned long id = strtoul(text.substr(0, hash).c_str(), &end, 16);
-  if (*end != '\0' || id > waybionic::kMaxStandardCanId) {
-    return false;
-  }
-  out = Frame{};
-  out.id = static_cast<uint16_t>(id);
-  out.dlc = static_cast<uint8_t>(hex.size() / 2);
-  for (uint8_t i = 0; i < out.dlc; ++i) {
-    const unsigned long byte = strtoul(hex.substr(2 * i, 2).c_str(), &end, 16);
-    if (*end != '\0') {
-      return false;
-    }
-    out.data[i] = static_cast<uint8_t>(byte);
-  }
-  return true;
-}
-
-// Returns false for unknown or malformed commands; builders reject out-of-range values.
-bool buildCommand(const std::string & verb, std::istringstream & in, Frame & out)
-{
-  long id = -1;
-  if (verb == "raw") {
-    std::string text;
-    return static_cast<bool>(in >> text) && parseCandump(text, out);
-  }
-  if (!(in >> id) || id < 0 || id > waybionic::kMaxStandardCanId) {
-    return false;
-  }
-  const uint16_t can_id = static_cast<uint16_t>(id);
-  long a = 0, b = 0, c = 0;
-  if (verb == "mode") {
-    a = mks::kModeSrVfoc;
-    in >> a;
-    return a >= 0 && a <= 255 && mks::setMode(can_id, static_cast<uint8_t>(a), out);
-  }
-  if (verb == "enable") {
-    a = 1;
-    in >> a;
-    return mks::enable(can_id, a != 0, out);
-  }
-  if (verb == "move") {
-    return static_cast<bool>(in >> a >> b >> c) &&
-           mks::absoluteAxis(
-      can_id, static_cast<int32_t>(a), static_cast<int32_t>(b), static_cast<int32_t>(c), out);
-  }
-  if (verb == "read") {
-    return mks::readEncoder(can_id, out);
-  }
-  if (verb == "response") {
-    return static_cast<bool>(in >> a >> b) && mks::setResponse(can_id, a != 0, b != 0, out);
-  }
-  if (verb == "heartbeat") {
-    return static_cast<bool>(in >> a) && a >= 0 &&
-           mks::setHeartbeat(can_id, static_cast<uint32_t>(a), out);
-  }
-  if (verb == "estop") {
-    return mks::emergencyStop(can_id, out);
-  }
-  return false;
-}
 
 std::string describeStatus(const mks::Message & message)
 {
@@ -239,13 +168,13 @@ int main(int argc, char ** argv)
       std::string verb;
       in >> verb;
       Frame frame;
-      long ms = 0;
+      int64_t ms = 0;
       if (verb.empty() || verb[0] == '#') {
       } else if (verb == "quit") {
         break;
       } else if (verb == "help") {
         printf("%s", kHelp);
-      } else if (verb == "wait" && in >> ms && ms >= 0) {
+      } else if (verb == "wait" && waybionic::readNumber(in, 0, INT32_MAX, ms)) {
         resume_ms = now + static_cast<uint32_t>(ms);
       } else if (verb == "status") {
         for (uint8_t i = 0; i < gateway.nodeCount(); ++i) {
@@ -253,7 +182,7 @@ int main(int argc, char ** argv)
           printf("[gateway] node %u %s unexpected=%u\n", id,
             waybionic::nodeHealthName(gateway.health(id, now)), gateway.unexpectedReplies(id));
         }
-      } else if (buildCommand(verb, in, frame)) {
+      } else if (waybionic::buildCommand(verb, in, frame)) {
         transmit(frame);
       } else {
         printf("[gateway] rejected command: %s\n", line.c_str());

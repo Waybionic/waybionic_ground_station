@@ -60,7 +60,6 @@ private:
   QString rowBackground(DiagnosticStatus status) const;
   QString ageText(const rclcpp::Time & timestamp, const rclcpp::Time & now) const;
   QString optionalText(const std::optional<std::string> & value) const;
-  QString alertText(const DiagnosticMessage & message) const;
 
   // Shared ownership so a refresh tick keeps its source alive even if a mode
   // switch replaces the panel's source part-way through the tick.

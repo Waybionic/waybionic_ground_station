@@ -23,6 +23,7 @@ does not guarantee the carrier has received the final line.
 
 from collections import deque
 import logging
+import re
 import time
 
 import serial
@@ -50,18 +51,17 @@ CARRIER_QUEUE = 16
 ANSWER_TIMEOUT_S = 0.5
 BELL = 0x07
 CR = 0x0D
+# t, three hex digits of an 11-bit CAN ID, the data length, then the data bytes.
+DATA_LINE = re.compile(rb't([0-7][0-9A-Fa-f]{2})([0-8])((?:[0-9A-Fa-f]{2})*)')
 
 
 def parse_line(line):
     """Return (can_id, data) for a standard data frame line such as b't0012313', else None."""
-    if len(line) < 5 or line[:1] != b't':
+    # int() and bytes.fromhex() would also take signs, underscores and spaces.
+    match = DATA_LINE.fullmatch(line)
+    if match is None or len(match[3]) != 2 * int(match[2]):
         return None
-    try:
-        can_id, length = int(line[1:4], 16), int(line[4:5])
-        data = bytes.fromhex(line[5:].decode('ascii'))
-    except (ValueError, UnicodeDecodeError):
-        return None
-    return (can_id, data) if len(data) == length <= 8 else None
+    return int(match[1], 16), bytes.fromhex(match[3].decode('ascii'))
 
 
 class SlcanBus:

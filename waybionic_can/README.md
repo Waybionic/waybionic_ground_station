@@ -41,6 +41,7 @@ The portable code lives in the Arduino library `arduino/libraries/WaybionicCan/s
 | `arduino/*/*.ino` | Sketches: single-drive bring-up, bench gateway/receiver, carrier bridge | yes |
 | `sim/SocketCanTransport.*` | Linux SocketCAN; the only code that sees `struct can_frame` | no |
 | `sim/gateway_main.cpp`, `sim/receiver_main.cpp` | The vcan simulation executables | no |
+| `sim/GatewayCommand.h` | The gateway's text commands, turned into frames | no |
 | `sim/slcan_sim_main.cpp` | `slcan_sim`: the SLCAN bridge on a pty in front of simulated drives, for python-can without hardware | no |
 | `sim/mks_frame_tool.cpp` | `mks_frame_tool`: stdin front end to MksFrame, used by the cross-check | no |
 | `tests/unit/` | gtest, no vcan needed (includes an in-memory four-node bus) | |

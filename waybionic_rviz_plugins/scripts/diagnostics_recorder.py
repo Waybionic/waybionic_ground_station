@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import math
 import signal
 import subprocess
 import sys
@@ -50,8 +51,8 @@ def parse_args(arguments: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="Optional commit identifier tested during this session.",
     )
     parsed = parser.parse_args(arguments)
-    if parsed.duration is not None and parsed.duration <= 0:
-        parser.error("--duration must be greater than zero")
+    if parsed.duration is not None and not 0 < parsed.duration < math.inf:
+        parser.error("--duration must be greater than zero and finite")
     parsed.topics = parsed.topics or [DEFAULT_TOPIC]
     return parsed
 

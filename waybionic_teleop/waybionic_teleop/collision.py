@@ -19,7 +19,21 @@ REQUIRED = BODY + ('upper_arm_link',) + FOLDING
 
 def _vector(element, name, default=(0.0, 0.0, 0.0)):
     text = element.get(name) if element is not None else None
-    return tuple(float(value) for value in text.split()) if text else default
+    if not text:
+        return default
+    values = tuple(float(value) for value in text.split())
+    if len(values) != 3 or not all(math.isfinite(value) for value in values):
+        raise ValueError(f'{element.tag} {name} needs three finite numbers, not {text!r}')
+    return values
+
+
+def _axis(joint):
+    """Return a joint's axis at unit length, which _rotation needs."""
+    axis = _vector(joint.find('axis'), 'xyz', (1.0, 0.0, 0.0))
+    length = math.hypot(*axis)
+    if length <= 0.0:
+        raise ValueError(f"joint {joint.get('name')} has a zero-length axis")
+    return tuple(value / length for value in axis)
 
 
 def _dot(a, b):
@@ -56,6 +70,9 @@ class ArmCollision:
     """Collision boxes and joint tree read from a URDF."""
 
     def __init__(self, boxes, joints, root, table_z=0.0, clearance=0.01):
+        # Every comparison with NaN is false, which would turn the checks off without a word.
+        if not (math.isfinite(table_z) and math.isfinite(clearance)):
+            raise ValueError('the table height and collision clearance must be finite')
         self.boxes, self.joints, self.root = boxes, joints, root
         self.table_z, self.clearance = table_z, clearance
 
@@ -83,15 +100,18 @@ class ArmCollision:
         for joint in robot.findall('joint'):
             mimic = joint.find('mimic')
             origin = joint.find('origin')
-            joints[joint.find('child').get('link')] = {
+            parent, child = joint.find('parent'), joint.find('child')
+            if parent is None or child is None:
+                raise ValueError(f"joint {joint.get('name')} needs a parent and a child link")
+            joints[child.get('link')] = {
                 'name': joint.get('name'), 'type': joint.get('type'),
-                'parent': joint.find('parent').get('link'),
+                'parent': parent.get('link'),
                 'xyz': _vector(origin, 'xyz'), 'rpy': _rpy(*_vector(origin, 'rpy')),
-                'axis': _vector(joint.find('axis'), 'xyz', (1.0, 0.0, 0.0)),
+                'axis': _axis(joint),
                 'mimic': None if mimic is None else (
                     mimic.get('joint'), float(mimic.get('multiplier', 1.0)),
                     float(mimic.get('offset', 0.0)))}
-            children.add(joint.find('child').get('link'))
+            children.add(child.get('link'))
         roots = [link.get('name') for link in robot.findall('link')
                  if link.get('name') not in children]
         if len(roots) != 1:

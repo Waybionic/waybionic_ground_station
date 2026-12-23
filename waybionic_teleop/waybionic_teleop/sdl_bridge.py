@@ -7,12 +7,13 @@ Pygame is needed only on the Windows host running this bridge.
 """
 
 import argparse
+import math
 import os
 import socket
 import time
 
 from waybionic_teleop.gamepad import AXES, BUTTON, BUTTONS, pack
-from waybionic_teleop.xinput_bridge import read_rumble, RUMBLE_S
+from waybionic_teleop.xinput_bridge import read_rumble, RUMBLE_S, send
 
 
 BUTTON_NAMES = {
@@ -141,10 +142,10 @@ def main():
                         help='enable DualSense Bluetooth rumble; may disrupt non-SDL '
                              'controller apps until the controller is power-cycled')
     args = parser.parse_args()
-    if (args.rate <= 0 or not 1 <= args.port <= 65535
+    if (not 0 < args.rate < math.inf or not 1 <= args.port <= 65535
             or (args.index is not None and args.index < 0)):
         parser.error(
-            'rate must be positive, port 1..65535, and index nonnegative')
+            'rate must be positive and finite, port 1..65535, and index nonnegative')
 
     # SDL must keep updating input while the operator is looking at RViz.
     os.environ.setdefault('SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS', '1')
@@ -170,7 +171,7 @@ def main():
     sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sender.setblocking(False)
     sequence, period, last_message, shown = 0, 1.0 / args.rate, None, ''
-    rumble_warning_shown = False
+    rumble_warning_shown, send_problem = False, None
     print(f'Sending controller state to {args.host}:{args.port} '
           '(Ctrl+C to stop)')
     if args.bluetooth_rumble:
@@ -184,11 +185,10 @@ def main():
                 print('\n' + message)
                 last_message = message
             sequence += 1
-            try:
-                sender.sendto(pack(sequence, axes, buttons, connected),
-                              receiver)
-            except BlockingIOError:
-                pass
+            problem = send(sender, pack(sequence, axes, buttons, connected), receiver)
+            if problem and problem != send_problem:
+                print(f'\nCould not reach the ground station: {problem}')
+            send_problem = problem
             # The ground station answers when a move stops at a limit.
             intensity = read_rumble(sender, receiver)
             if intensity is not None:
