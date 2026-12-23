@@ -61,7 +61,7 @@ Visualization Manager:
   Enabled: true
   Global Options:
     Background Color: 15; 22; 30
-    Fixed Frame: world
+    Fixed Frame: base_link
     Frame Rate: 30
   Name: root
   Tools:

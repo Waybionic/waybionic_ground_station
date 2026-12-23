@@ -380,6 +380,24 @@ TEST(Mcp2515Transport, RefusesAMissingChipAnUnreachableBitrateAndABrokenLink)
   EXPECT_EQ(0x80, broken.mode());  // left off the bus
 }
 
+TEST(Mcp2515Transport, AnUnreachableBitrateTakesARunningChipOffTheBus)
+{
+  FakeMcp2515 chip;
+  Mcp2515CanTransport can(chip, 8000000);
+  ASSERT_TRUE(can.begin(500000));
+  EXPECT_FALSE(can.begin(1000000));  // an 8 MHz crystal cannot make 1 Mbit/s
+  EXPECT_FALSE(can.isOpen());
+  EXPECT_EQ(0x80, chip.mode());
+  chip.delayMs(60000);
+  can.service();
+  EXPECT_EQ(0x80, chip.mode());  // nothing restarts it at the old bitrate
+  EXPECT_FALSE(can.send(makeFrame(1, {0xF7, 0xF8})));
+  EXPECT_TRUE(chip.transmitted.empty());
+
+  ASSERT_TRUE(can.begin(500000));
+  EXPECT_EQ(0x00, chip.mode());
+}
+
 TEST(Mcp2515Transport, ReceivesExactFramesFromBothBuffersInOrder)
 {
   FakeMcp2515 chip;
