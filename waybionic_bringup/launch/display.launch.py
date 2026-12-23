@@ -13,22 +13,17 @@ def _launch_nodes(context, *args, **kwargs):
     model_path = LaunchConfiguration('model').perform(context)
 
     if model_path.endswith('.xacro'):
-        robot_description = ParameterValue(
-            Command([
-                FindExecutable(name='xacro'),
-                ' ',
-                model_path,
-            ]),
-            value_type=str,
-        )
+        # Quoted, because Command splits the line at spaces.
+        model = Command([FindExecutable(name='xacro'), ' "', model_path, '"'])
     else:
         with open(model_path, encoding='utf-8') as model_file:
-            robot_description = model_file.read()
+            model = model_file.read()
 
+    # Typed, since launch reads an untyped string as YAML and refuses a URDF with ': ' in it.
     robot_state_publisher_node = Node(
         package='robot_state_publisher',
         executable='robot_state_publisher',
-        parameters=[{'robot_description': robot_description}],
+        parameters=[{'robot_description': ParameterValue(model, value_type=str)}],
     )
 
     return [robot_state_publisher_node]

@@ -7,8 +7,9 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch.substitutions import IfElseSubstitution, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node, PushRosNamespace, SetRemap
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 _PYTHON_QUOTE = "'"
@@ -91,6 +92,10 @@ def generate_launch_description():
         }.items(),
     )
 
+    # Typed, so 3 is accepted as well as 3.0 and a port is never read as a number.
+    segment_duration = {'segment_duration': ParameterValue(
+        LaunchConfiguration('motion_test_segment_duration'), value_type=float)}
+
     motion_test_node = Node(
         package='waybionic_motion_test',
         executable='motion_test',
@@ -104,10 +109,7 @@ def generate_launch_description():
             LaunchConfiguration('use_joint_state_publisher_gui'),
             _PYTHON_QUOTE + '.lower() not in ("true", "1")',
         ])),
-        parameters=[
-            {'segment_duration': LaunchConfiguration(
-                'motion_test_segment_duration')}
-        ],
+        parameters=[segment_duration],
     )
 
     arduino_bridge_node = Node(
@@ -120,11 +122,12 @@ def generate_launch_description():
             _PYTHON_QUOTE + '.lower() == "arduino"',
         ])),
         parameters=[
-            {'port': LaunchConfiguration('arduino_port')},
-            {'baud': LaunchConfiguration('arduino_baud')},
-            {'segment_duration': LaunchConfiguration(
-                'motion_test_segment_duration')},
-            {'dry_run': LaunchConfiguration('arduino_dry_run')},
+            {'port': ParameterValue(LaunchConfiguration('arduino_port'), value_type=str)},
+            {'baud': ParameterValue(LaunchConfiguration('arduino_baud'), value_type=int)},
+            segment_duration,
+            {'dry_run': ParameterValue(
+                IfElseSubstitution(LaunchConfiguration('arduino_dry_run'), 'true', 'false'),
+                value_type=bool)},
         ],
     )
 

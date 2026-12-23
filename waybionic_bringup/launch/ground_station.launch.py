@@ -39,6 +39,11 @@ BOOLEAN_OPTIONS = {
 }
 
 
+def _boolean(name):
+    """Read a boolean argument as true or false, since a parameter takes 1 for an integer."""
+    return IfElseSubstitution(LaunchConfiguration(name), 'true', 'false')
+
+
 def _read_file(path, argument):
     try:
         with open(path, encoding='utf-8') as source:
@@ -138,7 +143,7 @@ def _launch_rviz(context):
         arguments=['-d', LaunchConfiguration('effective_rvizconfig')],
         condition=IfCondition(LaunchConfiguration('launch_rviz')),
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')},
+            {'use_sim_time': _boolean('use_sim_time')},
             {'use_mock_diagnostics': AndSubstitution(
                 LaunchConfiguration('use_mock_diagnostics'),
                 NotSubstitution(live_diagnostics))},
@@ -273,14 +278,15 @@ def generate_launch_description():
 
     robot_description_content = {
         'robot_description': ParameterValue(
-            Command(['xacro ', LaunchConfiguration('model')]), value_type=str)
+            # Quoted, because Command splits the line at spaces.
+            Command(['xacro "', LaunchConfiguration('model'), '"']), value_type=str)
     }
 
     rsp_node = Node(
         package='robot_state_publisher', executable='robot_state_publisher',
         parameters=[
             robot_description_content,
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
+            {'use_sim_time': _boolean('use_sim_time')}
         ]
     )
 
@@ -288,7 +294,7 @@ def generate_launch_description():
     teleop = LaunchConfiguration('teleop')
     joy_source = LaunchConfiguration('joy_source')
     diagnostics_topic = {'diagnostics_topic': LaunchConfiguration('diagnostics_topic')}
-    sim_time = {'use_sim_time': LaunchConfiguration('use_sim_time')}
+    sim_time = {'use_sim_time': _boolean('use_sim_time')}
     # Demo mode and teleop publish joint states themselves.
     simulated_joints = OrSubstitution(demo_mode, teleop)
 
@@ -351,7 +357,7 @@ def generate_launch_description():
     camera_follower_node = Node(
         package='waybionic_bringup', executable='camera_follower.py', name='camera_follower',
         parameters=[
-            {'follow': ParameterValue(LaunchConfiguration('follow_camera'), value_type=bool)},
+            {'follow': ParameterValue(_boolean('follow_camera'), value_type=bool)},
             sim_time
         ]
     )
