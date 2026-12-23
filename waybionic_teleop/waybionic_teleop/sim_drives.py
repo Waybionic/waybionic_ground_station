@@ -64,6 +64,8 @@ class SimulatedServo:
     def power_cycle(self, magnetic_angle=0):
         """Lose power and come back where the shaft is: settings, move and zero are gone."""
         self.mode, self.enabled, self.heartbeat_ms, self.quiet_ms = None, False, 0, 0.0
+        if self.test_fault == 'disabled':
+            self._enabled_before_test_fault = False
         self.respond, self.active = True, True
         self.target, self.rpm, self.latched, self.speed, self.acc = None, 0.0, None, 0, 0
         self.axis, self.raw_shift, self.zero_set = 0.0, int(magnetic_angle), False
@@ -99,7 +101,10 @@ class SimulatedServo:
             self.axis, self.rpm, self.target, self.latched, status = 0.0, 0.0, None, None, 1
             self.zero_set = True
         elif code == mks_can.ENABLE and len(arguments) == 1:
-            self.enabled = bool(arguments[0]) and self.test_fault != 'disabled'
+            self.enabled = bool(arguments[0])
+            if self.test_fault == 'disabled':
+                # The fault holds the drive off; clearing it leaves the host's latest request.
+                self._enabled_before_test_fault, self.enabled = self.enabled, False
             status = 1
             if not self.enabled:
                 self.target, self.rpm, self.latched = None, 0.0, None

@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import re
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
@@ -61,3 +62,11 @@ def test_temporary_diagnostics_publisher_uses_lf_line_endings():
     assert first_line == b'#!/usr/bin/env python3', (
         'temporary_diagnostics_publisher.py must use LF line endings for WSL/Linux shebang'
     )
+
+
+def test_engineer_view_fixed_frame_is_published_by_the_arm():
+    config = read_text('config/engineer_monitoring_view.rviz')
+    fixed_frame = re.search(r'^    Fixed Frame: (\S+)$', config, re.MULTILINE).group(1)
+    urdf = REPO_ROOT / 'waybionic_description' / 'urdf' / 'waybionic_arm.urdf'
+    links = re.findall(r'<link\s+name="([^"]+)"', urdf.read_text(encoding='utf-8'))
+    assert fixed_frame in links

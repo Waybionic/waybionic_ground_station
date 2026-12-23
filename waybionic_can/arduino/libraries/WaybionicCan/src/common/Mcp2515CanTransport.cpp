@@ -277,6 +277,11 @@ bool Mcp2515CanTransport::begin(const uint32_t bitrate)
   uint8_t cnf2 = 0;
   uint8_t cnf3 = 0;
   if (!timing(crystal_hz_, bitrate, cnf1, cnf2, cnf3)) {
+    // Left running, the chip would keep acknowledging at the old bitrate, and service() would
+    // restart it there, after the host was told the open failed.
+    if (running_) {
+      end();
+    }
     return false;
   }
   if (open_ && bitrate == bitrate_) {
