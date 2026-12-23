@@ -13,7 +13,7 @@ import argparse
 import sys
 import time
 
-from serial import Serial
+from serial import Serial, SerialException
 from serial.tools import list_ports
 
 ARDUINO_VID = 0x2341
@@ -54,10 +54,17 @@ def bridges():
     return [port for port in boards() if port.pid == WIFI_BRIDGE_PID]
 
 
+def usb_port(location):
+    """Return where the board is plugged in: pyserial may add :interface, as in 1-2:1.0."""
+    return location.split(':')[0]
+
+
 def handed_back_bridge(carrier, already_bridged):
     """Return the device of the bridge that took over the carrier's USB port, once it has."""
     if carrier.location:
-        found = [port for port in bridges() if port.location == carrier.location]
+        # The carrier and its bridge are different USB devices with different interfaces.
+        found = [port for port in bridges()
+                 if port.location and usb_port(port.location) == usb_port(carrier.location)]
     else:
         found = [port for port in bridges() if port.device not in already_bridged]
     return found[0].device if len(found) == 1 else None
@@ -71,7 +78,10 @@ def hand_back(carrier):
     link.port = carrier.device
     link.baudrate = HAND_BACK_BAUD
     link.dtr = True
-    link.open()
+    try:
+        link.open()
+    except SerialException as error:
+        sys.exit(f'error: cannot open the carrier at {carrier.device}: {error}')
     try:
         deadline = time.monotonic() + HAND_BACK_TIMEOUT_S
         while time.monotonic() < deadline:

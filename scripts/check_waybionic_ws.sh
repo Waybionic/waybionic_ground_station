@@ -24,6 +24,6 @@ source install/setup.bash
 echo "5. Parsing URDF for syntax errors..."
 # Find the URDF dynamically regardless of the clone folder name
 URDF_PATH=$(find src -name "waybionic_placeholder.urdf" | head -n 1)
-xacro $URDF_PATH > /dev/null
+xacro "$URDF_PATH" > /dev/null
 
 echo "=== ✅ All checks passed! The foundation is clean and ready. ==="
