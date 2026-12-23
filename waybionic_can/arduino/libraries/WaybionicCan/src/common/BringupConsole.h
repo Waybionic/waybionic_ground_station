@@ -63,10 +63,26 @@ public:
   static void formatInt64(int64_t value, char * out, size_t out_size);
 
 private:
+  // Requests waiting for a reply. A drive answers in order, so replies to requests sent before
+  // supersede() are recognised by counting and not mistaken for the answer to a newer request.
+  // Requests older than kReplyWindowMs are taken as lost, so a missing reply never blocks a retry.
+  struct ReplyTracker
+  {
+    uint8_t due = 0;
+    uint8_t skip = 0;
+    uint32_t sent_ms = 0;
+
+    void sent(uint32_t now_ms);
+    void supersede(uint32_t now_ms);
+    bool accept();  // false for the reply to a superseded request
+  };
+  static constexpr uint32_t kReplyWindowMs = 1000;
+
   struct Drive
   {
     uint16_t id = 0;
-    bool enable_pending = false;
+    ReplyTracker enable_replies;
+    ReplyTracker encoder_replies;
     bool enable_requested = false;
     bool enabled = false;
     bool encoder_valid = false;

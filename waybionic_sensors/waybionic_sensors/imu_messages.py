@@ -25,6 +25,7 @@ The demo topic may carry a synthetic orientation covariance. That placeholder
 is restricted to demo output and is never copied onto ``data_raw``.
 """
 
+import math
 from typing import Tuple
 
 from builtin_interfaces.msg import Time
@@ -61,10 +62,10 @@ def covariance_from_stddev(stddev: float) -> list:
     """
     Return ROS covariance for a 3-vector.
 
-    A non-positive ``stddev`` yields :data:`UNKNOWN_COVARIANCE` (all zeros). A
-    positive value yields a diagonal matrix from :func:`diagonal_covariance`.
+    A non-positive or non-finite ``stddev`` yields :data:`UNKNOWN_COVARIANCE` (all
+    zeros). A positive value yields a diagonal matrix from :func:`diagonal_covariance`.
     """
-    if float(stddev) <= 0.0:
+    if not math.isfinite(float(stddev)) or float(stddev) <= 0.0:
         return list(UNKNOWN_COVARIANCE)
     return diagonal_covariance(stddev)
 

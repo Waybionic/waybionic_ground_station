@@ -15,8 +15,8 @@ from waybionic_teleop.ros_shutdown import is_shutdown_error
 class CameraFollower(Node):
     """Track a point between the shoulder and the tool, low-pass filtered so the view glides."""
 
-    def __init__(self):
-        super().__init__('camera_follower')
+    def __init__(self, **kwargs):
+        super().__init__('camera_follower', **kwargs)
         self.fixed_frame = self.declare_parameter('fixed_frame', 'base_link').value
         self.tool_frame = self.declare_parameter('tool_frame', 'tool_link').value
         self.anchor_frame = self.declare_parameter('anchor_frame', 'shoulder_link').value
@@ -26,7 +26,19 @@ class CameraFollower(Node):
         self.follow = self.declare_parameter('follow', True).value
         # Used until the arm's TF exists, and as the fixed view when follow is false.
         self.focus = tuple(self.declare_parameter('default_focus', [0.0, 0.0, 0.35]).value)
-        self.period = 1.0 / self.declare_parameter('rate_hz', 60.0).value
+        rate = self.declare_parameter('rate_hz', 60.0).value
+        if not (math.isfinite(rate) and rate > 0.0):
+            raise ValueError(f'rate_hz must be positive, not {rate}')
+        if not (math.isfinite(self.smoothing) and self.smoothing >= 0.0):
+            raise ValueError(f'smoothing_s must be zero or more, not {self.smoothing}')
+        if not math.isfinite(self.tool_weight):
+            raise ValueError(f'tool_weight must be finite, not {self.tool_weight}')
+        if len(self.focus) != 3 or not all(map(math.isfinite, self.focus)):
+            raise ValueError(f'default_focus must be three finite numbers, not {self.focus}')
+        self.period = 1.0 / rate
+        # Zero smoothing means the view jumps straight to the tool.
+        self.blend = (1.0 - math.exp(-self.period / self.smoothing)
+                      if self.smoothing > 0.0 else 1.0)
         self.buffer = tf2_ros.Buffer()
         self.listener = tf2_ros.TransformListener(self.buffer, self)
         self.broadcaster = tf2_ros.TransformBroadcaster(self)
@@ -47,8 +59,7 @@ class CameraFollower(Node):
             else:
                 goal = [self.tool_weight * t + (1.0 - self.tool_weight) * a
                         for t, a in zip(tool, anchor)]
-        blend = 1.0 - math.exp(-self.period / self.smoothing)
-        self.focus = tuple(f + blend * (g - f) for f, g in zip(self.focus, goal))
+        self.focus = tuple(f + self.blend * (g - f) for f, g in zip(self.focus, goal))
         message = TransformStamped()
         message.header.stamp = self.get_clock().now().to_msg()
         message.header.frame_id = self.fixed_frame

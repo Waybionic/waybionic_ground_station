@@ -5,6 +5,7 @@ import math
 
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
 CYCLE_MODES = ('normal', 'fault', 'stale')
@@ -40,7 +41,9 @@ class TemporaryDiagnosticsPublisher(Node):
             )
 
         self.publisher_ = self.create_publisher(DiagnosticArray, topic, 10)
-        period = 1.0 / rate_hz if rate_hz > 0.0 else 0.5
+        if not (math.isfinite(rate_hz) and rate_hz > 0.0):
+            rate_hz = 2.0
+        period = 1.0 / rate_hz
         self.timer_ = self.create_timer(period, self.publish_diagnostics)
         self.cycle_start_ = self.get_clock().now()
 
@@ -173,12 +176,11 @@ def main(args=None):
     node = TemporaryDiagnosticsPublisher()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':

@@ -324,6 +324,75 @@ TEST_F(ConsoleTest, DisableLocksMoveImmediately)
   EXPECT_EQ(sentCount(), 0u);
 }
 
+TEST_F(ConsoleTest, DisableIsSentWhenTheDriveTableIsFull)
+{
+  for (const char * id : {"1", "2", "3", "4", "5", "6", "7", "8"}) {
+    run((std::string("read ") + id).c_str());
+  }
+  can.sent.clear();
+  run("enable 9");
+  EXPECT_EQ(sentCount(), 0u);
+  run("disable 9");
+  EXPECT_EQ(lastSent(), "009#F300FC");
+}
+
+TEST_F(ConsoleTest, LateDisableReplyDoesNotConfirmALaterEnable)
+{
+  arm();
+  run("disable 1");
+  run("enable 1");
+  reply("001#F301F5");  // answers the disable
+  EXPECT_FALSE(console.enabledConfirmed(1));
+  reply("001#F300F4");  // answers the enable: refused
+  EXPECT_FALSE(console.enabledConfirmed(1));
+  run("enable 1");
+  reply("001#F301F5");
+  EXPECT_TRUE(console.enabledConfirmed(1));
+}
+
+TEST_F(ConsoleTest, LostDisableReplyDoesNotBlockALaterEnable)
+{
+  arm();
+  run("disable 1", 1000);
+  run("enable 1", 5000);
+  reply("001#F301F5", 5001);
+  EXPECT_TRUE(console.enabledConfirmed(1));
+}
+
+TEST_F(ConsoleTest, EnableThatWasNotSentIsNotConfirmedByAnEarlierRequest)
+{
+  run("disable 1");
+  can.accept = false;
+  run("enable 1");
+  reply("001#F301F5");  // answers the disable
+  EXPECT_FALSE(console.enabledConfirmed(1));
+}
+
+TEST_F(ConsoleTest, ReadingRequestedBeforeAMoveIsNotFreshAfterIt)
+{
+  for (const char * read : {"read 1", "raw 001#3132"}) {
+    arm();
+    run(read);
+    run("move 1 100 60 2");
+    ASSERT_EQ(sentCount(), 2u) << read;
+    reply("001#3100000000000032");  // sampled before the move
+    EXPECT_FALSE(console.encoderFresh(1, 1000)) << read;
+    run("read 1");
+    reply("001#3100000000000032");
+    EXPECT_TRUE(console.encoderFresh(1, 1000)) << read;
+  }
+}
+
+TEST_F(ConsoleTest, LostReadReplyDoesNotBlockReadingsAfterAMove)
+{
+  arm(1000);
+  run("read 1", 1000);
+  run("move 1 100 60 2", 5000);
+  run("read 1", 5001);
+  reply("001#3100000000000032", 5002);
+  EXPECT_TRUE(console.encoderFresh(1, 5002));
+}
+
 TEST_F(ConsoleTest, StopIsAlwaysAllowedAndUsesSpeedZero)
 {
   run("stop 1");

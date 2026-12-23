@@ -5,6 +5,7 @@ from typing import Dict, List, Optional
 
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
 
@@ -231,13 +232,10 @@ def run_snapshot(node: DiagnosticsCliNode):
 
 def run_watch(node: DiagnosticsCliNode):
     """Continuously display diagnostics."""
-    try:
-        while rclpy.ok():
-            rclpy.spin_once(node, timeout_sec=0.2)
-            print_snapshot(node, clear=True)
-            time.sleep(0.3)
-    except KeyboardInterrupt:
-        pass
+    while rclpy.ok():
+        rclpy.spin_once(node, timeout_sec=0.2)
+        print_snapshot(node, clear=True)
+        time.sleep(0.3)
 
 
 def main(args=None):
@@ -268,10 +266,11 @@ def main(args=None):
             run_watch(node)
         else:
             run_snapshot(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
     finally:
         node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':

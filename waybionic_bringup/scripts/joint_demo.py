@@ -20,7 +20,12 @@ OFFSET_TOLERANCE = 1e-4
 
 
 def floats(text, default):
-    return tuple(float(value) for value in text.split()) if text else default
+    if not text:
+        return default
+    values = tuple(float(value) for value in text.split())
+    if len(values) != len(default) or not all(map(math.isfinite, values)):
+        raise ValueError(f"'{text}' is not {len(default)} finite numbers")
+    return values
 
 
 def multiply(a, b):
@@ -48,19 +53,35 @@ def twist(zero, measured, axis):
     return math.remainder(2.0 * math.atan2(along, w), 2 * math.pi)
 
 
+def number(element, name, default):
+    value = float(element.get(name, default))
+    if not math.isfinite(value):
+        raise ValueError(f'{name} is {value}')
+    return value
+
+
+def link(element, name):
+    found = element.find(name)
+    if found is None or not found.get('link'):
+        raise ValueError(f'no {name} link')
+    return found.get('link')
+
+
 def parse_joint(element):
     origin = element.find('origin')
     axis = floats(element.find('axis').get('xyz') if element.find('axis') is not None else '',
                   (1.0, 0.0, 0.0))
     length = math.sqrt(sum(value * value for value in axis))
+    if not length > 0.0:
+        raise ValueError('axis has no direction')
     limit = element.find('limit')
     lower, upper = -math.pi, math.pi
     if element.get('type') == 'revolute' and limit is not None:
-        lower, upper = float(limit.get('lower', 0.0)), float(limit.get('upper', 0.0))
+        lower, upper = number(limit, 'lower', 0.0), number(limit, 'upper', 0.0)
     return {
         'name': element.get('name'),
-        'parent': element.find('parent').get('link'),
-        'child': element.find('child').get('link'),
+        'parent': link(element, 'parent'),
+        'child': link(element, 'child'),
         'axis': tuple(value / length for value in axis),
         'xyz': floats(origin.get('xyz') if origin is not None else '', (0.0, 0.0, 0.0)),
         'zero': from_rpy(*floats(origin.get('rpy') if origin is not None else '',
@@ -70,17 +91,41 @@ def parse_joint(element):
     }
 
 
+def parse_robot(text):
+    """Return the driven joints and, by driven joint name, the joints that mimic them."""
+    joints, followers = [], {}
+    for element in ET.fromstring(text).findall('joint'):
+        if element.get('type') not in ('revolute', 'continuous'):
+            continue
+        try:
+            joint = parse_joint(element)
+            mimic = element.find('mimic')
+            if mimic is None:
+                joints.append(joint)
+                continue
+            joint['multiplier'] = number(mimic, 'multiplier', 1.0)
+            joint['offset'] = number(mimic, 'offset', 0.0)
+        except ValueError as error:
+            raise ValueError(f"joint {element.get('name')}: {error}") from error
+        followers.setdefault(mimic.get('joint'), []).append(joint)
+    return joints, followers
+
+
 class JointDemo(Node):
     """Move one joint at a time and verify that robot_state_publisher follows it."""
 
-    def __init__(self):
-        super().__init__('joint_demo')
+    def __init__(self, **kwargs):
+        super().__init__('joint_demo', **kwargs)
         speed = self.declare_parameter('speed_deg_s', 30.0).value
-        if not speed > 0.0:
+        if not (math.isfinite(speed) and speed > 0.0):
             raise ValueError(f'speed_deg_s must be positive, not {speed}')
         self.speed = math.radians(speed)
         self.fraction = self.declare_parameter('amplitude_fraction', 0.5).value
+        if not 0.0 <= self.fraction <= 1.0:
+            raise ValueError(f'amplitude_fraction must be 0 to 1, not {self.fraction}')
         self.dwell = self.declare_parameter('dwell_s', 0.5).value
+        if not (math.isfinite(self.dwell) and self.dwell >= 0.0):
+            raise ValueError(f'dwell_s must be zero or more, not {self.dwell}')
         self.loop = self.declare_parameter('loop', True).value
         topic = self.declare_parameter('diagnostics_topic', '/diagnostics').value
         self.period = 1.0 / 30.0
@@ -106,22 +151,17 @@ class JointDemo(Node):
             'Joint demo waiting for robot_description (no hardware is commanded)')
 
     def load(self, message):
-        robot = ET.fromstring(message.data)
-        self.joints, self.followers = [], {}
-        for element in robot.findall('joint'):
-            if element.get('type') not in ('revolute', 'continuous'):
-                continue
-            joint = parse_joint(element)
-            mimic = element.find('mimic')
-            if mimic is None:
-                self.joints.append(joint)
-                continue
-            joint['multiplier'] = float(mimic.get('multiplier', 1.0))
-            joint['offset'] = float(mimic.get('offset', 0.0))
-            self.followers.setdefault(mimic.get('joint'), []).append(joint)
+        try:
+            joints, followers = parse_robot(message.data)
+        except (ET.ParseError, ValueError) as error:
+            self.get_logger().error(f'Ignored a robot_description that cannot be read: {error}')
+            return
+        self.joints, self.followers = joints, followers
         self.positions = {joint['name']: 0.0 for joint in self.joints}
         self.results = {joint['name']: 'pending' for joint in self.joints}
         self.errors = {}
+        # A new model starts its own first sweep, whatever the last one was doing.
+        self.current, self.remaining, self.passes = [], None, 0
         self.plan = []
         dwell_ticks = max(1, round(self.dwell / self.period))
         for index, joint in enumerate(self.joints):

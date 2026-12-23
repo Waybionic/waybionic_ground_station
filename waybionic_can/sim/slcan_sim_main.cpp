@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "common/BringupConsole.h"
 #include "common/NodeLogic.h"
 #include "common/SlcanBridge.h"
 #include "common/SoftwareActuator.h"
@@ -28,6 +29,7 @@
 namespace
 {
 
+using waybionic::BringupConsole;
 using waybionic::Frame;
 
 volatile sig_atomic_t g_running = 1;
@@ -110,14 +112,15 @@ struct Drive
 int main(int argc, char ** argv)
 {
   std::string ids = "1";
-  long move_ms = 500;
-  for (int i = 1; i + 1 < argc; i += 2) {
+  int32_t move_ms = 500;
+  for (int i = 1; i < argc; i += 2) {
     const std::string flag = argv[i];
-    if (flag == "--ids") {
-      ids = argv[i + 1];
-    } else if (flag == "--move-ms") {
-      move_ms = strtol(argv[i + 1], nullptr, 0);
-    } else {
+    const char * value = i + 1 < argc ? argv[i + 1] : nullptr;
+    if (flag == "--ids" && value != nullptr && *value != '\0') {
+      ids = value;
+    } else if (flag != "--move-ms" || !BringupConsole::parseInteger(value, move_ms) ||
+      move_ms < 0)
+    {
       fprintf(stderr, "usage: slcan_sim [--ids 1,2] [--move-ms 500]\n");
       return 2;
     }
@@ -127,8 +130,10 @@ int main(int argc, char ** argv)
   std::stringstream list(ids);
   std::string item;
   while (std::getline(list, item, ',')) {
-    const long id = strtol(item.c_str(), nullptr, 0);
-    if (id < 1 || id > waybionic::kMaxStandardCanId) {
+    int32_t id = 0;
+    if (!BringupConsole::parseInteger(item.c_str(), id) || id < 1 ||
+      id > waybionic::kMaxStandardCanId)
+    {
       fprintf(stderr, "invalid id %s\n", item.c_str());
       return 2;
     }
@@ -159,7 +164,11 @@ int main(int argc, char ** argv)
   while (g_running) {
     pollfd fd{master, POLLIN, 0};
     const int poll_timeout_ms = bridge.queuedFrames() > 0 ? 0 : 2;
-    if (::poll(&fd, 1, poll_timeout_ms) > 0 && (fd.revents & POLLIN)) {
+    const bool ready = ::poll(&fd, 1, poll_timeout_ms) > 0;
+    if (ready && (fd.revents & POLLIN) == 0) {
+      // The client closed the pty: poll() now returns at once until another one opens it.
+      usleep(2000);
+    } else if (ready) {
       char chunk[256];
       const ssize_t count = read(master, chunk, sizeof(chunk));
       for (ssize_t i = 0; i < count; ++i) {

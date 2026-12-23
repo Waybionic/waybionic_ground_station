@@ -283,6 +283,19 @@ TEST_F(SlcanTest, CloseBellsForEveryDroppedFrameBeforeItsAnswer)
   EXPECT_TRUE(can.sent.empty());
 }
 
+TEST_F(SlcanTest, AFullByteOfLostFramesIsNotReportedAsSent)
+{
+  openLikePythonCan();
+  uint32_t now_ms = 100;
+  for (int lost = 0; lost < 256; ++lost) {
+    EXPECT_EQ(feed("t00123132\r", now_ms), "");
+    now_ms += SlcanBridge::kTransmitMaxAgeMs + 1;
+    bridge.drainTransmit(now_ms);
+  }
+  ASSERT_EQ(bridge.expiredFrames(), 256u);
+  EXPECT_EQ(feed("\r", now_ms), std::string(255, '\a') + "\r");
+}
+
 TEST_F(SlcanTest, UnsupportedCommandsAnswerBell)
 {
   openLikePythonCan();
