@@ -4,9 +4,12 @@
 // interface does not exist.
 
 #include <fcntl.h>
+#include <linux/can.h>
+#include <linux/can/raw.h>
 #include <net/if.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -419,6 +422,38 @@ TEST_F(VcanFourNode, EmergencyStopHaltsTheAddressedReceiver)
   EXPECT_EQ(requestStatus(f), mks::kStatusOk);
   EXPECT_TRUE(listen(kMoveMs + 100).empty());
   EXPECT_EQ(encoder(2), 0);
+}
+
+TEST(SocketCanTransport, PollingReceiveSkipsForeignFramesQueuedAheadOfAReply)
+{
+  const unsigned int index = if_nametoindex(interfaceName().c_str());
+  if (index == 0) {
+    GTEST_SKIP() << interfaceName() << " not found; run scripts/setup_vcan.sh";
+  }
+  SocketCanTransport transport;
+  std::string error;
+  ASSERT_TRUE(transport.open(interfaceName(), error)) << error;
+
+  const int sender = socket(PF_CAN, SOCK_RAW, CAN_RAW);
+  ASSERT_GE(sender, 0);
+  sockaddr_can address{};
+  address.can_family = AF_CAN;
+  address.can_ifindex = static_cast<int>(index);
+  EXPECT_EQ(bind(sender, reinterpret_cast<sockaddr *>(&address), sizeof(address)), 0);
+  for (const canid_t id : {0x12345u | CAN_EFF_FLAG, 2u | CAN_RTR_FLAG, 2u}) {
+    can_frame raw{};
+    raw.can_id = id;
+    EXPECT_EQ(write(sender, &raw, sizeof(raw)), static_cast<ssize_t>(sizeof(raw)));
+  }
+  ::close(sender);
+  std::this_thread::sleep_for(50ms);
+
+  // A timeout of 0 must still reach the standard data frame behind the other two.
+  Frame frame;
+  ASSERT_TRUE(transport.receive(frame, 0));
+  EXPECT_EQ(frame.id, 2);
+  EXPECT_EQ(frame.dlc, 0);
+  EXPECT_FALSE(transport.receive(frame, 0));
 }
 
 }  // namespace
