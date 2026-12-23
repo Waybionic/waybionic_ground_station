@@ -6,9 +6,8 @@ import shutil
 import subprocess
 
 import pytest
-import yaml
-
 from waybionic_teleop import mks_can
+import yaml
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 FIRMWARE = REPOSITORY / 'firmware' / 'tool_board'
