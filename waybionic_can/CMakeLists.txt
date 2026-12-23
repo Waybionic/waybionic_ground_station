@@ -69,7 +69,7 @@ if(BUILD_TESTING)
 
   set(UNIT_TESTS
     test_mks_frame test_node_logic test_gateway_logic test_bringup_console test_slcan_bridge
-    test_bus_load test_mcp2515_transport)
+    test_bus_load test_mcp2515_transport test_gateway_command)
   foreach(test_name ${UNIT_TESTS})
     ament_add_gtest(${test_name} tests/unit/${test_name}.cpp)
     if(TARGET ${test_name})
