@@ -44,7 +44,7 @@ def load_profile(path):
 def profile_from_dict(data, source='the arm profile'):
     if not isinstance(data, dict):
         raise ValueError(f'{source} must be a mapping')
-    unknown = sorted(set(data) - KEYS)
+    unknown = sorted(map(str, set(data) - KEYS))
     if unknown:
         raise ValueError(f'{source} has unknown keys {unknown}; expected {sorted(KEYS)}')
     fitted = data.get('fitted_drives')
@@ -54,7 +54,9 @@ def profile_from_dict(data, source='the arm profile'):
                 or len(set(fitted)) != len(fitted)):
             raise ValueError(f'{source}: fitted_drives must list distinct drive names')
         fitted = tuple(fitted)
-    locked = data.get('locked_joints') or {}
+    locked = data.get('locked_joints')
+    if locked is None:
+        locked = {}
     if not isinstance(locked, dict) or any(not isinstance(joint, str) for joint in locked):
         raise ValueError(f'{source}: locked_joints must map joint names to angles')
     angles = {}

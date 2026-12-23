@@ -15,8 +15,15 @@
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import IfElseSubstitution, LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+
+def boolean(name):
+    """Return a launch argument as a boolean, so the nodes take 1 and 0 like IfCondition does."""
+    return ParameterValue(
+        IfElseSubstitution(LaunchConfiguration(name), 'true', 'false'), value_type=bool)
 
 
 def generate_launch_description():
@@ -45,7 +52,7 @@ def generate_launch_description():
         parameters=[
             {'can_interface': LaunchConfiguration('can_interface')},
             {'transport': LaunchConfiguration('transport')},
-            {'mock_test_mode': LaunchConfiguration('start_mock_drives')},
+            {'mock_test_mode': boolean('start_mock_drives')},
         ]
     )
 
@@ -57,7 +64,7 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('start_mock_drives')),
         parameters=[
             {'can_interface': LaunchConfiguration('can_interface')},
-            {'simulate_faults': LaunchConfiguration('simulate_faults')},
+            {'simulate_faults': boolean('simulate_faults')},
             {'transport': LaunchConfiguration('transport')},
         ]
     )

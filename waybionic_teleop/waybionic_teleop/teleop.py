@@ -127,6 +127,8 @@ def check_config(config):
         raise ValueError('unknown controller inputs: ' + ', '.join(map(str, unknown)))
     if not 0 <= config.speed_level < len(config.speed_levels) or not 0 <= config.deadzone < 1:
         raise ValueError('initial_speed_level or deadzone out of range')
+    if any(not math.isfinite(limit) for limit in config.tool_limits):
+        raise ValueError('tool_limits must be finite')
     if len(config.tool_limits) != 2 or not config.tool_limits[0] < config.tool_limits[1]:
         raise ValueError('tool_limits must be [open, closed] with open < closed')
 
@@ -260,6 +262,10 @@ class ArmTeleop:
                    if joint not in measured or not math.isfinite(measured[joint])]
         if missing:
             self.note, self.warning = 'Waiting for joint states: ' + ', '.join(missing), True
+            return
+        if self.config.buttons['stop'] in self.held:
+            # Stop acts when it is pressed, so a held one must keep the arm from being enabled.
+            self.note, self.warning = 'Release the stop button, then press Start', True
             return
         if self.motion_input_held(axes):
             # A stuck or held input must never start moving the arm the moment it is enabled.

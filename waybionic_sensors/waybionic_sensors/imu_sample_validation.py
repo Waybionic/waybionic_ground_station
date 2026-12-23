@@ -29,6 +29,8 @@ _STAMP_NS_MIN = _TIME_SEC_MIN * _NANOSECONDS_PER_SECOND
 _STAMP_NS_MAX = (
     (_TIME_SEC_MAX + 1) * _NANOSECONDS_PER_SECOND - 1
 )
+# tf2 ignores a transform whose squared quaternion length is further than this from 1.
+_UNIT_QUATERNION_TOLERANCE = 10e-3
 
 
 def _is_finite_number(value) -> bool:
@@ -54,6 +56,14 @@ def _is_finite_vector(value, length: int) -> bool:
         return False
 
 
+def _is_unit_quaternion(value) -> bool:
+    """Return whether ``value`` is a rotation, not the all-zero filler some drivers send."""
+    if not _is_finite_vector(value, 4):
+        return False
+    length = math.hypot(*value)
+    return abs(length * length - 1.0) <= _UNIT_QUATERNION_TOLERANCE
+
+
 def _is_stamp_ns(value) -> bool:
     """Return whether ``value`` safely maps to ROS Time's int32 seconds."""
     return (
@@ -68,8 +78,9 @@ def invalid_reading_reason(reading) -> Optional[str]:
     Return why ``reading`` is malformed or non-finite, or ``None`` if usable.
 
     Checks ``stamp_ns``, the gyroscope vector, the accelerometer vector, and
-    orientation when it is present. ``orientation is None`` is valid: raw
-    samples are not required to carry a fused attitude.
+    orientation when it is present, which must be a unit quaternion.
+    ``orientation is None`` is valid: raw samples are not required to carry a
+    fused attitude.
     """
     if not isinstance(reading, ImuReading):
         return REASON_INVALID
@@ -82,7 +93,7 @@ def invalid_reading_reason(reading) -> Optional[str]:
             return REASON_INVALID
         if (
             reading.orientation is not None
-            and not _is_finite_vector(reading.orientation, 4)
+            and not _is_unit_quaternion(reading.orientation)
         ):
             return REASON_INVALID
     except Exception:
