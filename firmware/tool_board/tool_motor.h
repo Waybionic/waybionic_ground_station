@@ -68,6 +68,17 @@ public:
     return respond_ ? mks::status_reply(id_, code, status, out) : 0;
   }
 
+  // Handle one frame sent to every motor on the bus. The host broadcasts only the emergency
+  // stop, so nothing else is obeyed, and no motor replies: they would all answer at once.
+  void handle_broadcast(const uint8_t * data, uint8_t length)
+  {
+    if (length == 2 && mks::valid(mks::BROADCAST_ID, data, length) &&
+      data[0] == mks::EMERGENCY_STOP)
+    {
+      hold();
+    }
+  }
+
   // Step the motor; write a "move finished" report to out and return its length, or 0.
   uint8_t update(uint32_t now_ms, uint8_t * out)
   {

@@ -41,7 +41,9 @@ class GatewayLogic
 {
 public:
   static constexpr uint8_t kMaxNodes = 8;
-  static constexpr uint8_t kMaxPending = 4;
+  // One per command code: with fewer, a burst of commands would forget the oldest and count
+  // its reply as unexpected. MksFrame.h defines seven codes.
+  static constexpr uint8_t kMaxPending = 8;
 
   GatewayLogic(const uint16_t * node_ids, uint8_t node_count, uint32_t reply_timeout_ms);
 

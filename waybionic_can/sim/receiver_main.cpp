@@ -2,7 +2,9 @@
 //
 //   receiver --id 2 [--iface vcan0] [--move-ms 500] [--reply-delay-ms 0]
 
+#include <errno.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +35,16 @@ void usage()
     "usage: receiver --id <1-2047> [--iface vcan0] [--move-ms 500] [--reply-delay-ms 0]\n");
 }
 
+// Read a whole number from 0 to INT32_MAX (0x for hex); refuse anything else. The outbox
+// compares times as signed 32-bit values, so a longer reply delay would count as already due.
+bool parseNumber(const char * text, long & value)
+{
+  char * end = nullptr;
+  errno = 0;
+  value = strtol(text, &end, 0);
+  return end != text && *end == '\0' && errno == 0 && value >= 0 && value <= INT32_MAX;
+}
+
 bool sameState(const waybionic::ActuatorState & a, const waybionic::ActuatorState & b)
 {
   return a.enabled == b.enabled && a.moving == b.moving && a.target == b.target &&
@@ -49,24 +61,22 @@ int main(int argc, char ** argv)
   std::string interface_name = "vcan0";
   long move_ms = 500;
   long reply_delay_ms = 0;
-  for (int i = 1; i + 1 < argc; i += 2) {
+  bool valid = argc % 2 == 1;
+  for (int i = 1; valid && i + 1 < argc; i += 2) {
     const std::string flag = argv[i];
     if (flag == "--id") {
-      id = strtol(argv[i + 1], nullptr, 0);
+      valid = parseNumber(argv[i + 1], id);
     } else if (flag == "--iface") {
       interface_name = argv[i + 1];
     } else if (flag == "--move-ms") {
-      move_ms = strtol(argv[i + 1], nullptr, 0);
+      valid = parseNumber(argv[i + 1], move_ms);
     } else if (flag == "--reply-delay-ms") {
-      reply_delay_ms = strtol(argv[i + 1], nullptr, 0);
+      valid = parseNumber(argv[i + 1], reply_delay_ms);
     } else {
-      usage();
-      return 2;
+      valid = false;
     }
   }
-  if (argc % 2 == 0 || id < 1 || id > waybionic::kMaxStandardCanId || move_ms < 0 ||
-    reply_delay_ms < 0)
-  {
+  if (!valid || id < 1 || id > waybionic::kMaxStandardCanId) {
     usage();
     return 2;
   }
