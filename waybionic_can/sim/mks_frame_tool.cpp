@@ -7,6 +7,7 @@
 //   parse <id> <hex>                        -> "<code hex> <arguments hex>", or ERR
 //   encoder_value <12 hex digits>           -> signed decimal, or ERR
 
+#include <ctype.h>
 #include <stdint.h>
 
 #include <iostream>
@@ -38,6 +39,11 @@ bool fromHex(const std::string & text, uint8_t * out, uint8_t & length, uint8_t 
     return false;
   }
   length = static_cast<uint8_t>(text.size() / 2);
+  for (const char digit : text) {
+    if (!isxdigit(static_cast<unsigned char>(digit))) {
+      return false;
+    }
+  }
   for (uint8_t i = 0; i < length; ++i) {
     out[i] = static_cast<uint8_t>(std::stoul(text.substr(2 * i, 2), nullptr, 16));
   }
