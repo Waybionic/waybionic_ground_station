@@ -40,6 +40,13 @@ class Autoplay(Node):
         self.idle = float(self.declare_parameter('idle_s', 30.0).value)
         self.deadzone = float(self.declare_parameter('deadzone', 0.15).value)
         rate = float(self.declare_parameter('rate_hz', 120.0).value)
+        if not (math.isfinite(self.idle) and self.idle >= 0.0):
+            raise ValueError(f'idle_s must be zero or more, not {self.idle}')
+        # At 1 or more, no stick or trigger could ever stop the demo.
+        if not 0.0 <= self.deadzone < 1.0:
+            raise ValueError(f'deadzone must be at least 0 and less than 1, not {self.deadzone}')
+        if not (math.isfinite(rate) and rate > 0.0):
+            raise ValueError(f'rate_hz must be positive, not {rate}')
         topic = self.declare_parameter('diagnostics_topic', '/diagnostics').value
         self.player = DemoPlayer(rate)
         self.state = TeleopState()
