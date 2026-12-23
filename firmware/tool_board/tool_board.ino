@@ -13,7 +13,8 @@
 constexpr uint8_t MOTORS = 4;
 // Provisional: the motors answer on CAN IDs 7 to 10, and the arm's drives use 1 to 5.
 constexpr uint16_t FIRST_CAN_ID = 7;
-#define CAN_BITRATE CanBitRate::BR_1000k
+// The arm bus runs at the bitrate in waybionic_teleop/config/arm_drives.yaml: keep them equal.
+#define CAN_BITRATE CanBitRate::BR_500k
 
 // CNC Shield V3 pins for X, Y and Z. The fourth motor's direction pin moves from D13 to D11
 // because D13 is the UNO R4 WiFi's CAN receive pin (D10 transmits).
@@ -101,7 +102,11 @@ void loop()
       continue;
     }
     const uint32_t id = message.getStandardId();
-    if (id >= FIRST_CAN_ID && id < FIRST_CAN_ID + MOTORS) {
+    if (id == mks::BROADCAST_ID) {
+      for (ToolMotor<AccelStepper> & motor : motors) {
+        motor.handle_broadcast(message.data, message.data_length);
+      }
+    } else if (id >= FIRST_CAN_ID && id < FIRST_CAN_ID + MOTORS) {
       ToolMotor<AccelStepper> & motor = motors[id - FIRST_CAN_ID];
       if (const uint8_t length = motor.handle(message.data, message.data_length, millis(),
           reply))

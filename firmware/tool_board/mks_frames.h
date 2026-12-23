@@ -10,6 +10,9 @@
 namespace mks
 {
 
+// Every drive on the bus takes a frame sent to this ID.
+constexpr uint16_t BROADCAST_ID = 0;
+
 constexpr uint8_t READ_ENCODER = 0x31;
 constexpr uint8_t SET_MODE = 0x82;
 constexpr uint8_t SET_RESPONSE = 0x8C;

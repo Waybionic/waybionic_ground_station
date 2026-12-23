@@ -26,7 +26,8 @@ Every setting is at the top of `tool_board.ino`:
 
 - **Enable:** D8, active low, shared by all four drivers.
 - **Microstepping:** 1/16 (3200 steps per turn).
-- **CAN bitrate:** 1 Mbit/s.
+- **CAN bitrate:** 500 kbit/s, the arm bus's `bitrate` in
+  `waybionic_teleop/config/arm_drives.yaml`. Change the two together.
 - **UNO R4 Minima:** its CAN pins are D4 and D5, so the sketch refuses to compile
   for it until the pins are moved.
 
@@ -52,7 +53,7 @@ Positions are in MKS encoder counts, 16384 per motor turn.
 | 98h | Heartbeat | Stops a moving motor if no frame arrives in time |
 | F3h | Enable | Enabling any motor powers all four drivers |
 | F5h | Absolute move | Speed 0 stops the motor. Speed is capped at 60 rpm and acceleration at 20000 steps/s² |
-| F7h | Emergency stop | Stops the motor at once |
+| F7h | Emergency stop | Stops the motor at once. Sent to CAN ID 0 (`mks_setup stop`), it stops all four, without a reply |
 
 The motors have no encoders, so the reported position is the commanded one. A
 stalled motor goes unnoticed until it is zeroed again.
@@ -81,7 +82,7 @@ At 115200 baud, the serial monitor prints `Tool board ready on CAN IDs 7 to 10`.
 
 ## Bench Check
 
-Use a SocketCAN adapter at 1 Mbit/s and run `candump can0` in a second terminal.
+Use a SocketCAN adapter at 500 kbit/s and run `candump can0` in a second terminal.
 Each command below should print the reply shown:
 
 ```bash
@@ -90,6 +91,7 @@ cansend can0 007#82058E            # bus mode: 007#82018A
 cansend can0 007#F301FB            # enable: 007#F301FB
 cansend can0 007#F5001EC800200002  # half a turn at 30 rpm: 007#F501FD, then 007#F502FE
 cansend can0 007#F7FE              # emergency stop (try it mid-move): 007#F701FF
+cansend can0 000#F7F7              # emergency stop for every motor: no reply
 cansend can0 007#9299              # zero here: 007#92019A
 ```
 
@@ -97,7 +99,8 @@ The `waybionic_teleop` tests check this firmware's frame code against `mks_can.p
 also run the motor logic in `tool_motor.h` with a fake stepper driver: moves, travel limits,
 the heartbeat stop, stops, the emergency stop, enable and zero. The reply queue in
 `reply_queue.h` is tested with back-to-back replies against a fake one-frame CAN
-controller.
+controller. `test_tool_board_bus.py` compiles the sketch itself against stand-in Arduino
+libraries and checks the broadcast emergency stop and the CAN bitrate.
 
 ## Using It from the Ground Station
 
@@ -109,7 +112,8 @@ are IDs 1 to 5. The host waits for every listed drive to answer before it publis
 joint states, and zeroing fails while one is silent, so the placeholder must not stay.
 Keep the tool joints' URDF limits inside this board's travel limits: the host treats a
 move that stops at an end limit (status 3) as a fault and stops every drive.
-Polling all nine drives at 120 Hz uses a little under half of the 1 Mbit/s bus.
+Polling all nine drives at 120 Hz would use about 90% of the 500 kbit/s bus, so lower
+`rate_hz` in `arm_drives.yaml` when adding them: 80 Hz keeps the load near the arm's 60%.
 
 The tool's CAN IDs are provisional until the team settles them. To change them, edit
 `FIRST_CAN_ID` in `tool_board.ino` and the drive list together.
