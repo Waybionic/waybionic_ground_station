@@ -97,10 +97,16 @@ ReplyEvent GatewayLogic::handleFrame(const Frame & frame, const uint32_t now_ms)
     }
     event.kind = ReplyKind::kReply;
     event.latency_ms = now_ms - node->pending[i].sent_ms;
-    for (uint8_t j = i + 1; j < node->pending_count; ++j) {
-      node->pending[j - 1] = node->pending[j];
+    // Nodes answer in order, so an older request that has also timed out lost its reply. Drop
+    // it, or one lost reply would keep an answering node offline until that code is resent.
+    uint8_t kept = 0;
+    for (uint8_t j = 0; j < node->pending_count; ++j) {
+      const bool lost = j < i && now_ms - node->pending[j].sent_ms > reply_timeout_ms_;
+      if (j != i && !lost) {
+        node->pending[kept++] = node->pending[j];
+      }
     }
-    --node->pending_count;
+    node->pending_count = kept;
     node->answered = true;
     return event;
   }
