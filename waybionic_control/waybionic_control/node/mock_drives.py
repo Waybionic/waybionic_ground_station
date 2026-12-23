@@ -16,6 +16,7 @@ import can
 from diagnostic_msgs.msg import DiagnosticStatus
 from rcl_interfaces.msg import SetParametersResult
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
 from waybionic_control.protocol import codec
@@ -207,9 +208,15 @@ class MockDrivesNode(Node):
 def main(args=None):
     rclpy.init(args=args)
     node = MockDrivesNode()
-    rclpy.spin(node)
-    node.destroy_node()
-    rclpy.shutdown()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        if node.bus is not None:
+            node.bus.shutdown()
+        node.destroy_node()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':
