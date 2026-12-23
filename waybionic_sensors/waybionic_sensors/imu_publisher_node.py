@@ -21,8 +21,11 @@ Topics
     ``diagnostic_msgs/msg/DiagnosticArray`` including ``imu.heartbeat``.
 """
 
+import math
+
 from diagnostic_msgs.msg import DiagnosticArray
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from sensor_msgs.msg import Imu
 from tf2_ros import TransformBroadcaster
@@ -68,7 +71,7 @@ class ImuPublisher(Node):
         self._orientation_stddev = self._double_param('orientation_stddev')
 
         rate_hz = self._double_param('publish_rate_hz')
-        self._publish_rate_hz = rate_hz if rate_hz > 0.0 else 50.0
+        self._publish_rate_hz = rate_hz if math.isfinite(rate_hz) and rate_hz > 0.0 else 50.0
 
         use_mock = self._bool_param('use_mock')
         self._mock_source = None
@@ -107,12 +110,18 @@ class ImuPublisher(Node):
         )
 
         self._last_reading = None
+        # Newer samples must not be older than this; None accepts any stamp.
+        self._newest_accepted_ns = None
+        self._last_tick_ns = self._now_ns()
         self._samples_since_report = 0
         self._last_report_ns = self._now_ns()
 
         self._sample_timer = self.create_timer(1.0 / self._publish_rate_hz, self._on_sample_timer)
 
-        diagnostics_period = 1.0 / max(1.0, self._double_param('diagnostics_rate_hz'))
+        diagnostics_rate_hz = self._double_param('diagnostics_rate_hz')
+        if not math.isfinite(diagnostics_rate_hz):
+            diagnostics_rate_hz = 2.0
+        diagnostics_period = 1.0 / max(1.0, diagnostics_rate_hz)
         self._diagnostics_timer = self.create_timer(
             diagnostics_period, self._on_diagnostics_timer
         )
@@ -193,6 +202,13 @@ class ImuPublisher(Node):
     def _on_sample_timer(self) -> None:
         """Acquire one sample and publish only an accepted new reading."""
         stamp_ns = self._now_ns()
+        if (stamp_ns < self._last_tick_ns and self._newest_accepted_ns is not None
+                and self._newest_accepted_ns > stamp_ns):
+            # The clock was set back (or simulated time restarted), so every new sample would
+            # look out of order until it caught up again.
+            self.get_logger().warning('Clock went back; accepting IMU samples from the new time')
+            self._newest_accepted_ns = None
+        self._last_tick_ns = stamp_ns
         try:
             reading = self._read(stamp_ns)
         except Exception as exc:
@@ -202,8 +218,7 @@ class ImuPublisher(Node):
             )
             return
 
-        last_stamp = None if self._last_reading is None else self._last_reading.stamp_ns
-        reason = rejection_reason(reading, last_accepted_stamp_ns=last_stamp)
+        reason = rejection_reason(reading, last_accepted_stamp_ns=self._newest_accepted_ns)
         if reason is not None:
             if reason != REASON_NO_SAMPLE:
                 self.get_logger().warning(
@@ -213,6 +228,7 @@ class ImuPublisher(Node):
             return
 
         self._last_reading = reading
+        self._newest_accepted_ns = reading.stamp_ns
         self._samples_since_report += 1
 
         self._imu_publisher.publish(
@@ -264,6 +280,11 @@ class ImuPublisher(Node):
     def _on_diagnostics_timer(self) -> None:
         """Publish IMU health, including the heartbeat, at a steady rate."""
         now_ns = self._now_ns()
+        if now_ns < self._last_report_ns:
+            # No rate can be measured across a clock that went back; start over from here.
+            self._samples_since_report = 0
+            self._last_report_ns = now_ns
+            return
         elapsed_sec = max(1e-9, (now_ns - self._last_report_ns) / 1e9)
         measured_rate_hz = self._samples_since_report / elapsed_sec
 
@@ -281,9 +302,12 @@ class ImuPublisher(Node):
 
     def destroy_node(self) -> bool:
         """Release the hardware reader before the node goes away."""
-        if self._hardware_reader is not None:
-            self._hardware_reader.stop()
-        return super().destroy_node()
+        try:
+            if self._hardware_reader is not None:
+                self._hardware_reader.stop()
+        finally:
+            destroyed = super().destroy_node()
+        return destroyed
 
 
 def main() -> None:
@@ -292,12 +316,11 @@ def main() -> None:
     node = ImuPublisher()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':

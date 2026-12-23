@@ -9,6 +9,7 @@ the time the frame was captured. RViz shows them with the compressed image trans
 import contextlib
 import socket
 import threading
+import time
 
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -19,6 +20,7 @@ from waybionic_camera.frames import read_frame
 
 # A silent bridge (cable pulled, PC asleep) is dropped after this, so its reconnection is served.
 READ_TIMEOUT_S = 2.0
+ACCEPT_RETRY_S = 0.2
 
 
 def to_messages(frame_id, stamp_ns, width, height, jpeg):
@@ -56,14 +58,18 @@ class CameraReceiver(Node):
         while self.running:
             try:
                 connection, address = self.server.accept()
-            except OSError:
-                return
-            connection.settimeout(READ_TIMEOUT_S)
-            connection.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            except OSError as error:
+                if self.running:
+                    # Such as a bridge that gave up while queued, or too many open files.
+                    self.get_logger().warning(f'Could not accept a camera bridge: {error}')
+                    time.sleep(ACCEPT_RETRY_S)
+                continue
             self.connection = connection
             self.get_logger().info(f'Camera bridge connected from {address[0]}')
             with connection:
                 try:
+                    connection.settimeout(READ_TIMEOUT_S)
+                    connection.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
                     while self.running and (frame := read_frame(connection)) is not None:
                         _, stamp_ns, width, height, jpeg = frame
                         image, info = to_messages(self.frame_id, stamp_ns, width, height, jpeg)
