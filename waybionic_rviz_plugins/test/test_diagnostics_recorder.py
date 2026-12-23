@@ -35,12 +35,13 @@ def test_default_topic_and_explicit_topic_selection():
     assert options.topics == ["/diagnostics", "/imu"]
 
 
-def test_invalid_duration_is_rejected():
+@pytest.mark.parametrize("duration", ["0", "nan", "inf"])
+def test_invalid_duration_is_rejected(duration):
     with pytest.raises(SystemExit):
         recorder.parse_args(
             [
                 "--duration",
-                "0",
+                duration,
                 "--output-directory",
                 "/tmp/session",
                 "--source-label",

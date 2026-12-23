@@ -2,6 +2,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -33,7 +34,9 @@ def generate_launch_description():
             parameters=[{
                 'mode': LaunchConfiguration('mode'),
                 'topic': LaunchConfiguration('topic'),
-                'publish_rate_hz': LaunchConfiguration('publish_rate_hz'),
+                # Without the type, a whole number such as 1 becomes an integer the node refuses.
+                'publish_rate_hz': ParameterValue(
+                    LaunchConfiguration('publish_rate_hz'), value_type=float),
             }],
         ),
     ])

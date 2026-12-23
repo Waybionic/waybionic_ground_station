@@ -481,7 +481,7 @@ void DiagnosticsPanel::updateAlerts(const std::vector<DiagnosticMessage> & messa
     }
 
     has_alert = true;
-    auto * label = new QLabel(alertText(message));
+    auto * label = new QLabel(QString::fromStdString(alertText(message)));
     label->setWordWrap(true);
     label->setStyleSheet(QString(
       "background-color: rgba(255, 77, 94, 0.18);"
@@ -557,23 +557,6 @@ QString DiagnosticsPanel::optionalText(const std::optional<std::string> & value)
     return "-";
   }
   return QString::fromStdString(*value);
-}
-
-QString DiagnosticsPanel::alertText(const DiagnosticMessage & message) const
-{
-  if (message.signal_name == "board.temperature") {
-    return QString("FAULT - Board temperature high: %1 %2")
-      .arg(optionalText(message.value), optionalText(message.unit));
-  }
-
-  if (message.signal_name == "imu.heartbeat") {
-    return "STALE - IMU heartbeat timeout";
-  }
-
-  return QString("%1 - %2: %3")
-    .arg(toString(message.status))
-    .arg(QString::fromStdString(message.signal_name))
-    .arg(optionalText(message.alert_message));
 }
 
 }  // namespace waybionic_rviz_plugins
