@@ -21,6 +21,14 @@ int hexDigit(const char c)
   return -1;
 }
 
+// Saturates: a wrap to 0 would report lost frames as sent.
+void countBell(uint8_t & count)
+{
+  if (count < UINT8_MAX) {
+    ++count;
+  }
+}
+
 }  // namespace
 
 SlcanBridge::SlcanBridge(ICanTransport & can, CanStarter & starter, SlcanOutput & out)
@@ -158,7 +166,7 @@ void SlcanBridge::answer(const char * text)
   }
   if (answer_count_ == kPendingAnswerCapacity) {
     ++refused_;
-    ++unreported_failure_bells_;
+    countBell(unreported_failure_bells_);
     return;
   }
   const size_t tail = (answer_head_ + answer_count_) % kPendingAnswerCapacity;
@@ -188,13 +196,13 @@ void SlcanBridge::resolveTransmit(const uint32_t sequence, const bool failed)
       PendingAnswer & pending =
         pending_answers_[(answer_head_ + i) % kPendingAnswerCapacity];
       if (pending.wait_sequence >= sequence) {
-        ++pending.failure_bells;
+        countBell(pending.failure_bells);
         assigned = true;
         break;
       }
     }
     if (!assigned) {
-      ++unreported_failure_bells_;
+      countBell(unreported_failure_bells_);
     }
   }
   resolved_tx_sequence_ = sequence;

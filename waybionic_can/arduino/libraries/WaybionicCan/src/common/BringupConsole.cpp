@@ -149,6 +149,38 @@ void BringupConsole::emit(const char * format, ...)
   out_.line(buffer_);
 }
 
+void BringupConsole::ReplyTracker::sent(const uint32_t now_ms)
+{
+  if (now_ms - sent_ms > kReplyWindowMs) {
+    due = 0;
+    skip = 0;
+  }
+  if (due < UINT8_MAX) {
+    ++due;
+  }
+  sent_ms = now_ms;
+}
+
+void BringupConsole::ReplyTracker::supersede(const uint32_t now_ms)
+{
+  if (now_ms - sent_ms > kReplyWindowMs) {
+    due = 0;
+  }
+  skip = due;
+}
+
+bool BringupConsole::ReplyTracker::accept()
+{
+  if (due > 0) {
+    --due;
+  }
+  if (skip > 0) {
+    --skip;
+    return false;
+  }
+  return true;
+}
+
 BringupConsole::Drive * BringupConsole::find(const uint16_t can_id)
 {
   for (Drive & drive : drives_) {
@@ -271,10 +303,13 @@ void BringupConsole::cmdRead(char ** args, const uint8_t count, const uint32_t n
   Frame frame;
   if (count != 1) {
     emit("ERR usage: read <id>");
-  } else if (parseDriveId(args[0], id) && findOrAdd(id) != nullptr &&
-    mks::readEncoder(id, frame))
-  {
-    transmit(frame, now_ms, "READ_ENCODER request");
+  } else if (parseDriveId(args[0], id)) {
+    Drive * drive = findOrAdd(id);
+    if (drive != nullptr && mks::readEncoder(id, frame) &&
+      transmit(frame, now_ms, "READ_ENCODER request"))
+    {
+      drive->encoder_replies.sent(now_ms);
+    }
   }
 }
 
@@ -286,23 +321,32 @@ void BringupConsole::cmdEnable(
     emit(on ? "ERR usage: enable <id>" : "ERR usage: disable <id>");
     return;
   }
-  Drive * drive = nullptr;
   Frame frame;
-  if (!parseDriveId(args[0], id) || (drive = findOrAdd(id)) == nullptr ||
-    !mks::enable(id, on, frame))
-  {
+  if (!parseDriveId(args[0], id) || !mks::enable(id, on, frame)) {
     return;
   }
+  // Releasing a drive must never be gated: it is sent even when the drive table is full.
+  Drive * drive = on ? findOrAdd(id) : find(id);
   if (on) {
+    if (drive == nullptr) {
+      return;
+    }
     emit("MOTION F3h ENABLE id=%u: the drive will energise and hold the shaft",
       static_cast<unsigned>(id));
-  } else {
+  } else if (drive != nullptr) {
     // Treat the drive as disabled as soon as we ask, whatever the reply says.
     drive->enabled = false;
+    drive->enable_requested = false;
   }
-  drive->enable_pending = true;
-  drive->enable_requested = on;
-  transmit(frame, now_ms, on ? "ENABLE on" : "ENABLE off (release shaft)");
+  const bool sent = transmit(frame, now_ms, on ? "ENABLE on" : "ENABLE off (release shaft)");
+  if (!sent || drive == nullptr) {
+    return;
+  }
+  if (on && !drive->enable_requested) {
+    drive->enable_replies.supersede(now_ms);
+    drive->enable_requested = true;
+  }
+  drive->enable_replies.sent(now_ms);
 }
 
 void BringupConsole::cmdMove(char ** args, const uint8_t count, const uint32_t now_ms)
@@ -364,6 +408,7 @@ void BringupConsole::cmdMove(char ** args, const uint8_t count, const uint32_t n
     static_cast<long>(acc), from, step);
   // The reading is stale once the motor moves: the next move needs a new 31h reply.
   drive->encoder_valid = false;
+  drive->encoder_replies.supersede(now_ms);
   transmit(frame, now_ms, "ABSOLUTE_AXIS");
 }
 
@@ -468,7 +513,12 @@ void BringupConsole::cmdRaw(char ** args, const uint8_t count, const uint32_t no
     return;
   }
   emit("WARN raw frame: bytes are sent exactly as typed, with no MKS checksum added or checked");
-  transmit(frame, now_ms, "RAW");
+  const bool sent = transmit(frame, now_ms, "RAW");
+  Drive * drive = find(frame.id);
+  mks::Message message;
+  if (sent && drive != nullptr && mks::parseFrame(frame, message) == mks::ParseResult::kOk) {
+    drive->encoder_replies.sent(now_ms);
+  }
 }
 
 void BringupConsole::cmdChecksum(char ** args, const uint8_t count)
@@ -514,7 +564,7 @@ void BringupConsole::handleFrame(const Frame & frame, const uint32_t now_ms)
     formatInt64(value, number, sizeof(number));
     emit("RX %s t=%lu READ_ENCODER value=%s counts (0x4000 per turn)", text,
       static_cast<unsigned long>(now_ms), number);
-    if (drive != nullptr) {
+    if (drive != nullptr && drive->encoder_replies.accept()) {
       drive->encoder_valid = true;
       drive->encoder = value;
       drive->encoder_ms = now_ms;
@@ -526,8 +576,9 @@ void BringupConsole::handleFrame(const Frame & frame, const uint32_t now_ms)
     }
     emit("RX %s t=%lu %s status=%u (%s)", text, static_cast<unsigned long>(now_ms),
       mks::codeName(message.code), static_cast<unsigned>(status), meaning);
-    if (drive != nullptr && message.code == mks::kEnable && drive->enable_pending) {
-      drive->enable_pending = false;
+    if (drive != nullptr && message.code == mks::kEnable && drive->enable_replies.due > 0 &&
+      drive->enable_replies.accept())
+    {
       drive->enabled = status == mks::kStatusOk && drive->enable_requested;
       if (drive->enable_requested && status != mks::kStatusOk) {
         emit("WARN drive %u refused enable", static_cast<unsigned>(frame.id));
@@ -568,7 +619,7 @@ void BringupConsole::printDrives(const uint32_t now_ms)
       formatInt64(drive.encoder, number, sizeof(number));
     }
     emit("drive %u: enabled=%s encoder=%s%s", static_cast<unsigned>(drive.id),
-      drive.enabled ? "confirmed" : (drive.enable_pending ? "pending" : "no"), number,
+      drive.enabled ? "confirmed" : (drive.enable_replies.due > 0 ? "pending" : "no"), number,
       drive.encoder_valid && !encoderFresh(drive.id, now_ms) ? " (stale)" : "");
   }
   if (!any) {
