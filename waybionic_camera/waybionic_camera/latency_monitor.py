@@ -7,6 +7,7 @@ bridge's compressed frames, or a ROS camera driver's raw images.
 """
 
 import csv
+import math
 
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 import rclpy
@@ -31,6 +32,9 @@ class LatencyMonitor(Node):
         self.min_fps = float(self.declare_parameter('min_fps', 25.0).value)
         # Three frame periods at 25 fps: no frame for longer means the feed has stopped.
         self.max_gap = float(self.declare_parameter('max_gap_ms', 120.0).value)
+        # Nothing compares above or below NaN, so it would turn its warning off unnoticed.
+        if any(math.isnan(limit) for limit in (self.max_delay, self.min_fps, self.max_gap)):
+            raise ValueError('max_delay_ms, min_fps and max_gap_ms must not be NaN')
         diagnostics = self.declare_parameter('diagnostics_topic', '/diagnostics').value
         log_path = self.declare_parameter('log_csv', '').value
         self.topic = self.resolve_topic_name(topic)
@@ -60,8 +64,11 @@ class LatencyMonitor(Node):
         self.stats.add(captured, received)
         if self.log is not None:
             width, height = self.size or ('', '')
-            self.log.writerow([self.stats.total, f'{captured:.6f}', f'{received:.6f}',
-                               f'{1000.0 * (received - captured):.2f}', width, height])
+            try:
+                self.log.writerow([self.stats.total, f'{captured:.6f}', f'{received:.6f}',
+                                   f'{1000.0 * (received - captured):.2f}', width, height])
+            except OSError as error:
+                self.stop_log(error)
 
     def report(self):
         summary = self.stats.summary(self.get_clock().now().nanoseconds * 1e-9)
@@ -91,11 +98,26 @@ class LatencyMonitor(Node):
         message.header.stamp = self.get_clock().now().to_msg()
         self.publisher.publish(message)
         if self.log is not None:
-            self.log_file.flush()
+            try:
+                self.log_file.flush()
+            except OSError as error:
+                self.stop_log(error)
+
+    def stop_log(self, error=None):
+        """Close the frame log; a failed one, as on a full disk, must not end the reports."""
+        if self.log is None:
+            return
+        self.log = None
+        try:
+            self.log_file.close()
+        except OSError as close_error:
+            error = error or close_error
+        if error is not None:
+            self.get_logger().error(
+                f'Stopped logging frames to {self.log_file.name}: {error}')
 
     def close(self):
-        if self.log is not None:
-            self.log_file.close()
+        self.stop_log()
 
 
 def main():
