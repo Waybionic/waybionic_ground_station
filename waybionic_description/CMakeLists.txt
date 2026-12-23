@@ -24,6 +24,8 @@ if(BUILD_TESTING)
 
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_arm_description test/test_arm_description.py)
+  ament_add_pytest_test(test_rviz_description_qos test/test_rviz_description_qos.py)
+  ament_add_pytest_test(test_old_arm_expanded_limits test/test_old_arm_expanded_limits.py)
 endif()
 
 install(DIRECTORY urdf meshes

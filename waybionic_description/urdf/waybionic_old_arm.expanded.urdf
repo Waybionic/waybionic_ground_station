@@ -88,7 +88,7 @@
     <parent link="old_arm_base_link"/>
     <child link="old_arm_shoulder_mount"/>
     <axis xyz="0 0 1"/>
-    <limit effort="0" lower="-0.5846852994181004" upper="4.127703680966589" velocity="0"/>
+    <limit effort="0" lower="-1.5707963267948966" upper="3.141592653589793" velocity="0"/>
   </joint>
   <link name="old_arm_shoulder_mount">
     <visual>
@@ -153,7 +153,7 @@
     <child link="old_arm_upper_arm"/>
     <origin xyz="0.025 0 0.07"/>
     <axis xyz="0 -1 0"/>
-    <limit effort="0" lower="-0.0" upper="1.9634954084936207" velocity="0"/>
+    <limit effort="0" lower="0.2181661564992912" upper="2.1816615649929116" velocity="0"/>
   </joint>
   <link name="old_arm_upper_arm">
     <visual>
