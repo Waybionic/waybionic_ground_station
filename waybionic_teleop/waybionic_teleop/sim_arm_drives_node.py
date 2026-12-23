@@ -394,7 +394,7 @@ class SimArmDrives(Node):
         except FileNotFoundError:
             return {}
         except (OSError, yaml.YAMLError, AttributeError, KeyError, TypeError,
-                ValueError) as error:
+                ValueError, OverflowError) as error:
             self.get_logger().warning(f'Ignoring the zero saved in {self.zero_state}: {error}')
             return {}
 

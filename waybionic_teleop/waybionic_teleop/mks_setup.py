@@ -153,6 +153,14 @@ def wait_for_carrier(bus, seconds=3.0):
     return False
 
 
+def drive_id(text):
+    """Return a CAN ID a drive can have; 0 is the broadcast address every drive obeys."""
+    can_id = int(text)
+    if not 1 <= can_id <= 0x7FF:
+        raise argparse.ArgumentTypeError(f'{can_id} is not a drive CAN ID from 1 to 2047')
+    return can_id
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
     parser.add_argument('--interface', default='slcan',
@@ -165,24 +173,22 @@ def main(argv=None):
                         help="the carrier's USB serial speed")
     commands = parser.add_subparsers(dest='command', required=True)
     scan_command = commands.add_parser('scan', help='list the drives that answer')
-    scan_command.add_argument('--ids', type=int, nargs='+', default=list(range(1, 17)))
+    scan_command.add_argument('--ids', type=drive_id, nargs='+', default=list(range(1, 17)))
     error_command = commands.add_parser(
         'read-error', help='read signed motor position error (39h); does not move the motor')
-    error_command.add_argument('can_id', type=int)
+    error_command.add_argument('can_id', type=drive_id)
     id_command = commands.add_parser('set-id', help='give one drive a new CAN ID')
-    id_command.add_argument('old', type=int)
-    id_command.add_argument('new', type=int)
+    id_command.add_argument('old', type=drive_id)
+    id_command.add_argument('new', type=drive_id)
     rate_command = commands.add_parser('set-bitrate', help="change one drive's CAN bit rate")
-    rate_command.add_argument('can_id', type=int)
+    rate_command.add_argument('can_id', type=drive_id)
     rate_command.add_argument('rate', type=int, choices=sorted(mks_can.BITRATES))
     commands.add_parser('stop', help='stop every drive at once (F7h to broadcast ID 0); give '
                         "the drives' --bitrate")
     args = parser.parse_args(argv)
-    if args.command == 'read-error' and (
-            not 1 <= args.can_id <= 0x7FF
-            or args.interface == 'slcan' and args.can_id == carrier.STATUS_ID):
-        parser.error('read-error needs a drive CAN ID from 1 to 2047, excluding carrier ID 2032 '
-                     'on the carrier')
+    if args.interface == 'slcan' and getattr(args, 'can_id', None) == carrier.STATUS_ID:
+        parser.error(f"CAN ID {carrier.STATUS_ID} is reserved for the carrier's status; "
+                     'no drive can answer from it through the carrier')
 
     bus = open_bus(args.interface, args.channel, args.bitrate, args.tty_baudrate)
     try:

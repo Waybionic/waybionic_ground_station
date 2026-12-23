@@ -10,6 +10,7 @@ buttons that game_controller_node would publish. Run from the waybionic_teleop d
 
 import argparse
 import ctypes
+import math
 import socket
 import time
 
@@ -53,6 +54,18 @@ def vibration(intensity):
     """Return both motors at the same speed for an intensity between 0 and 1."""
     speed = round(min(max(intensity, 0.0), 1.0) * 65535)
     return XInputVibration(left_motor=speed, right_motor=speed)
+
+
+def send(sock, packet, receiver):
+    """Send one packet; return why it could not go out, or None. The next one tries again."""
+    try:
+        sock.sendto(packet, receiver)
+    except BlockingIOError:
+        return None
+    except OSError as error:
+        # For example while Wi-Fi reconnects; the station times out and holds the arm.
+        return str(error)
+    return None
 
 
 def read_rumble(sock, receiver):
@@ -125,6 +138,8 @@ def main():
     parser.add_argument('--slot', type=int, choices=range(4),
                         help='XInput controller slot (default: first connected)')
     args = parser.parse_args()
+    if not 0 < args.rate < math.inf or not 1 <= args.port <= 65535:
+        parser.error('rate must be positive and finite, and port 1..65535')
     get_state, set_state = load_xinput()
     # Replies come from the address packets go to; nothing else may rumble the controller.
     receiver = (socket.gethostbyname(args.host), args.port)
@@ -133,7 +148,7 @@ def main():
     state = XInputState()
     slots = [args.slot] if args.slot is not None else list(range(4))
     active, sequence, next_scan, announced, shown = None, 0, 0.0, None, ''
-    rumble_until = None
+    rumble_until, send_problem = None, None
     period = 1.0 / args.rate
     neutral = [0.0] * len(AXES), [0] * len(BUTTONS)
     print(f'Sending controller state to {args.host}:{args.port} (Ctrl+C to stop)')
@@ -153,10 +168,10 @@ def main():
                 announced = active
             axes, buttons = to_joy(state.gamepad) if active is not None else neutral
             sequence += 1
-            try:
-                sender.sendto(pack(sequence, axes, buttons, active is not None), receiver)
-            except BlockingIOError:
-                pass
+            problem = send(sender, pack(sequence, axes, buttons, active is not None), receiver)
+            if problem and problem != send_problem:
+                print(f'\nCould not reach the ground station: {problem}')
+            send_problem = problem
             # The ground station answers on the same socket: pings to time the link, and a
             # rumble when the arm stops at a limit.
             intensity = read_rumble(sender, receiver)
