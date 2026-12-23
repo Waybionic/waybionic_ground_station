@@ -42,13 +42,13 @@ class CanBus:
 
     def send(self, can_id, data):
         """Transmit a frame; return False if the interface refused it."""
-        self._count(data)
         message = can.Message(arbitration_id=can_id, data=data, is_extended_id=False)
         try:
             self.bus.send(message)
         except can.CanError:
             self.errors += 1
             return False
+        self._count(data)
         if self.echoes is not None:
             self.echoes.append((can_id, bytes(data)))
         return True

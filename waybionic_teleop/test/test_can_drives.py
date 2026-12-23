@@ -14,6 +14,7 @@ import threading
 import time
 import uuid
 
+import can
 from diagnostic_msgs.msg import DiagnosticStatus
 import pytest
 import rclpy
@@ -171,6 +172,23 @@ def test_the_bus_drops_its_own_echo_but_not_an_identical_reply():
     finally:
         host.shutdown()
         drive.shutdown()
+
+
+def test_a_frame_the_interface_refuses_adds_no_bus_load(monkeypatch):
+    bus = CanBus('virtual', uuid.uuid4().hex, BITRATE)
+
+    def refuse(message, timeout=None):
+        raise can.CanOperationError('No buffer space available')
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(bus.bus, 'send', refuse)
+            assert not bus.send(1, mks_can.read_encoder(1))
+        assert (bus.frames, bus.bits, bus.errors) == (0, 0, 1)
+        assert bus.send(1, mks_can.read_encoder(1))
+        assert (bus.frames, bus.bits) == (1, mks_can.frame_bits(mks_can.read_encoder(1)))
+    finally:
+        bus.shutdown()
 
 
 class FakeSlcanPort:
