@@ -103,10 +103,11 @@ bool SocketCanTransport::receive(Frame & frame, const uint32_t timeout_ms)
       return false;
     }
     can_frame linux_frame;
-    if (read(fd_, &linux_frame, sizeof(linux_frame)) == static_cast<ssize_t>(sizeof(linux_frame)) &&
-      fromLinux(linux_frame, frame))
-    {
-      return true;
+    if (read(fd_, &linux_frame, sizeof(linux_frame)) == static_cast<ssize_t>(sizeof(linux_frame))) {
+      if (fromLinux(linux_frame, frame)) {
+        return true;
+      }
+      continue;  // a skipped frame may have a wanted one queued behind it
     }
     if (left <= 0) {
       return false;
